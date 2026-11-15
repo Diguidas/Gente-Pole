@@ -87,6 +87,12 @@ class _AniversariantesScreenState extends State<AniversariantesScreen>
                   ),
                   child: Row(
                     children: [
+                      if (Navigator.canPop(context))
+                        IconButton(
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.arrow_back_ios_new,
+                              color: Colors.white, size: 18),
+                        ),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

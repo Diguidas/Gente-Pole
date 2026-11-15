@@ -21,6 +21,7 @@ import 'acesso_rapido/acesso_rapido_screen.dart';
 import 'ti/chamados_ti_screen.dart';
 import 'locomocao/locomocao_screen.dart';
 import 'visitantes/visitantes_screen.dart';
+import 'aniversariante_screen.dart';
 import 'cadastro/atualizacao_cadastral_screen.dart';
 import '../widgets/cracha_virtual_dialog.dart';
 
@@ -284,6 +285,22 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               context,
                               MaterialPageRoute(
                                 builder: (_) => const VisitantesScreen(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+
+                          _botaoServico(
+                            context,
+                            icone: Icons.cake_outlined,
+                            titulo: 'Parabéns',
+                            subtitulo: 'Aniversariantes e mensagens de parabéns',
+                            cor: AppColors.magenta,
+                            emBreve: false,
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const AniversariantesScreen(),
                               ),
                             ),
                           ),

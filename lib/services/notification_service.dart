@@ -7,6 +7,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/app_navigator.dart';
 import '../core/error_reporter.dart';
+import '../screens/aniversariante_screen.dart';
 import '../screens/ti/chamados_ti_screen.dart';
 import '../screens/feedback/elogiar_screen.dart';
 import '../screens/pesquisa/pesquisa_list_screen.dart';
@@ -206,77 +207,81 @@ class NotificationService {
   }
 
   // Mapeia a rota da notificação para uma aba do app
-  // 0 = Feed | 1 = Aniversariantes | 2 = Serviços | 3 = Perfil
+  // 0 = Feed | 1 = Serviços | 2 = Perfil | 3 = Play Pole
+  // (Parabéns agora é uma tela dentro de Serviços)
   static void _navigate(Map<String, dynamic>? data) {
     final route = data?['route'] as String?;
     switch (route) {
       case 'aniversario':
       case 'parabens':
         AppNavigator.goToTab(1);
+        AppNavigator.navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const AniversariantesScreen()),
+        );
       case 'gestor_exames':
       case 'gestor_feedback':
       case 'gestor_equipe':
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
       case 'perfil':
-        AppNavigator.goToTab(3);
+        AppNavigator.goToTab(2);
       case 'chamado_ti_novo':
       case 'chamado_ti_comentario':
       case 'chamado_ti_comentario_resposta':
       case 'chamado_ti_atualizado':
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(
             builder: (_) => ChamadosTiScreen(workItemIdParaAbrir: _itemId(data)),
           ),
         );
       case 'consulta_medica':
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const ConsultaMedicaScreen()),
         );
       case 'pesquisas':
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(
             builder: (_) => PesquisaListScreen(pesquisaIdParaAbrir: _itemId(data)),
           ),
         );
       case 'gestor_vagas':
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(
             builder: (_) => VagasGestorScreen(vagaIdParaAbrir: _itemId(data)),
           ),
         );
       case 'candidato_chat':
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
         final ctxChat = AppNavigator.navigatorKey.currentContext;
         final idChat = _itemId(data);
         if (ctxChat != null && idChat != null) {
           abrirCandidaturaChatDaNotificacao(ctxChat, idChat);
         }
       case 'servicos_massoterapia':
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const MassoterapiaScreen()),
         );
       case 'servicos_nutricionista':
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const NutricionistaScreen()),
         );
       case 'servicos_fisioterapia':
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const FisioterapiaScreen()),
         );
       case 'performance': // autoavaliação / avaliação de colega liberada
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const PerformanceColabScreen()),
         );
       case 'performance_gestor': // ciclo aberto: gestor escolhe as perguntas
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const PerformanceGestorScreen()),
         );
@@ -285,7 +290,7 @@ class NotificationService {
           MaterialPageRoute(builder: (_) => const ElogiarScreen()),
         );
       case 'servicos': // notificação antiga, de antes da rota específica
-        AppNavigator.goToTab(2);
+        AppNavigator.goToTab(1);
       default: // 'feed' ou qualquer outra coisa
         AppNavigator.goToTab(0);
     }

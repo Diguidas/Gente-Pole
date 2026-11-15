@@ -5,7 +5,8 @@ import 'login_screen.dart';
 import 'package:gentepole/screens/feed/feed_screen.dart';
 import '../core/app_theme.dart';
 import '../core/app_navigator.dart';
-import 'aniversariante_screen.dart';
+import 'play_pole/play_pole_screen.dart';
+import 'play_pole/play_pole_visual.dart';
 import 'perfil_screen.dart';
 import 'servicos_screen.dart';
 import 'atalhos/atalhos_sheet.dart';
@@ -129,18 +130,23 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
       case 0:
         return const FeedScreen();
       case 1:
-        return const AniversariantesScreen();
-      case 2:
         return const ServicosScreen();
-      case 3:
+      case 2:
         return const PessoasScreen();
+      case 3:
+        return const PlayPoleScreen();
       default:
         return const SizedBox.shrink();
     }
   }
 
-  static Widget _navItem(IconData icon, String label, bool ativo) {
-    final cor = ativo ? AppColors.magenta : AppColors.cinzaTexto;
+  // Na aba Play Pole (índice 3) a barra fica escura, combinando com a tela.
+  bool get _escuro => _selectedIndex == 3;
+
+  Widget _navItem(IconData icon, String label, bool ativo) {
+    final cor = _escuro
+        ? (ativo ? AppColors.amarelo : Colors.white60)
+        : (ativo ? AppColors.magenta : AppColors.cinzaTexto);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -181,28 +187,25 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: _selectedIndex,
         onTap: _onTabTap,
-        selectedItemColor: AppColors.magenta,
-        unselectedItemColor: AppColors.cinzaTexto,
+        backgroundColor: _escuro ? PlayPoleCores.barra : null,
+        selectedItemColor: _escuro ? AppColors.amarelo : AppColors.magenta,
+        unselectedItemColor: _escuro ? Colors.white60 : AppColors.cinzaTexto,
         type: BottomNavigationBarType.fixed,
-        elevation: 12,
+        elevation: _escuro ? 0 : 12,
         showSelectedLabels: false,
         showUnselectedLabels: false,
         items: [
-          const BottomNavigationBarItem(
+          BottomNavigationBarItem(
             icon: ImageIcon(
-              AssetImage('assets/pole+conectada.png'),
+              const AssetImage('assets/pole+conectada.png'),
               size: 50,
+              color: _escuro ? Colors.white70 : null,
             ),
             activeIcon: ImageIcon(
               AssetImage('assets/pole+conectada.png'),
               size: 50,
               color: AppColors.magenta,
             ),
-            label: '',
-          ),
-          BottomNavigationBarItem(
-            icon: _navItem(Icons.cake_outlined, 'Parabéns', false),
-            activeIcon: _navItem(Icons.cake_rounded, 'Parabéns', true),
             label: '',
           ),
           BottomNavigationBarItem(
@@ -213,6 +216,11 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
           BottomNavigationBarItem(
             icon: _navItem(Icons.people_outline_rounded, 'Perfil', false),
             activeIcon: _navItem(Icons.people_rounded, 'Perfil', true),
+            label: '',
+          ),
+          BottomNavigationBarItem(
+            icon: _navItem(Icons.sports_esports_outlined, 'Play Pole', false),
+            activeIcon: _navItem(Icons.sports_esports_rounded, 'Play Pole', true),
             label: '',
           ),
           BottomNavigationBarItem(

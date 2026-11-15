@@ -6,6 +6,7 @@ import '../screens/gestor/avaliar_periodo_experiencia_gestor_screen.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../core/app_navigator.dart';
+import '../screens/aniversariante_screen.dart';
 import '../core/app_theme.dart';
 import '../screens/cadastro/atualizacao_cadastral_screen.dart';
 import '../screens/feedback/elogiar_screen.dart';
@@ -292,7 +293,8 @@ class _NotificacoesSheetState extends State<_NotificacoesSheet> {
         AppNavigator.goToTab(0); // aba Feed
         break;
       case 'parabens':
-        AppNavigator.goToTab(1); // aba Parabéns
+        Navigator.push(context,
+            MaterialPageRoute(builder: (_) => const AniversariantesScreen()));
         break;
       case 'elogio':
         Navigator.push(context, MaterialPageRoute(builder: (_) => const ElogiarScreen()));

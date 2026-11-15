@@ -683,6 +683,7 @@ class ApiService {
         .from('pontos_config')
         .select()
         .eq('ativo', true)
+        .gt('pontos', 0) // esconde ações de valor variável (ex.: mini-jogos)
         .order('chave');
     return List<Map<String, dynamic>>.from(data as List);
   }
@@ -691,6 +692,87 @@ class ApiService {
   /// colaborador atinge — não há resgate automático no app).
   Future<Map<String, dynamic>?> buscarMetaPontos() async {
     return await _client.from('pontos_meta').select().eq('id', 1).maybeSingle();
+  }
+
+  // ─── Play Pole: desafio diário, streak e medalhas ─────────────────────────
+  // Toda a regra roda em funções do banco (gabarito nunca vem antes da resposta).
+
+  /// Desafio de hoje (3 perguntas). `disponivel: false` se não há perguntas.
+  Future<Map<String, dynamic>> buscarDesafioDoDia() async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return {'disponivel': false};
+    final res = await _client
+        .rpc('game_desafio_do_dia', params: {'p_colaborador_id': meuId});
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  /// Responde uma pergunta do desafio diário. Devolve acertou, correta,
+  /// explicacao, pontos, desafio_concluido, streak e medalhas_novas.
+  Future<Map<String, dynamic>> responderDesafio(
+      int perguntaId, int escolha) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) throw Exception('Sem colaborador logado');
+    final res = await _client.rpc('game_responder', params: {
+      'p_colaborador_id': meuId,
+      'p_contexto': 'diario',
+      'p_pergunta_id': perguntaId,
+      'p_escolha': escolha,
+    });
+    PontosBus.notificarGanho();
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  /// Trilhas com o progresso do colaborador (total, respondidas, acertos).
+  Future<List<Map<String, dynamic>>> buscarTrilhasPlayPole() async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return [];
+    final res = await _client
+        .rpc('game_trilhas_do_colaborador', params: {'p_colaborador_id': meuId});
+    return List<Map<String, dynamic>>.from(
+        (res as List).map((e) => Map<String, dynamic>.from(e)));
+  }
+
+  /// Lições de uma trilha, cada uma com o texto e as perguntas (sem gabarito
+  /// até responder) e o progresso do colaborador.
+  Future<List<Map<String, dynamic>>> buscarLicoesDaTrilha(int trilhaId) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return [];
+    final res = await _client.rpc('game_trilha_licoes',
+        params: {'p_colaborador_id': meuId, 'p_trilha_id': trilhaId});
+    return List<Map<String, dynamic>>.from(
+        (res as List).map((e) => Map<String, dynamic>.from(e)));
+  }
+
+  /// Marca a lição como lida (ao começar as perguntas).
+  Future<void> marcarLicaoLida(int licaoId) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return;
+    await _client.rpc('game_marcar_licao_lida',
+        params: {'p_colaborador_id': meuId, 'p_licao_id': licaoId});
+  }
+
+  /// Responde uma pergunta de lição de trilha (vale uma vez por pergunta).
+  Future<Map<String, dynamic>> responderPerguntaTrilha(
+      int perguntaId, int escolha) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) throw Exception('Sem colaborador logado');
+    final res = await _client.rpc('game_responder', params: {
+      'p_colaborador_id': meuId,
+      'p_contexto': 'trilha',
+      'p_pergunta_id': perguntaId,
+      'p_escolha': escolha,
+    });
+    PontosBus.notificarGanho();
+    return Map<String, dynamic>.from(res as Map);
+  }
+
+  /// Streak, medalhas, recorde e limite diário dos jogos.
+  Future<Map<String, dynamic>> buscarResumoPlayPole() async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return {};
+    final res = await _client
+        .rpc('game_meu_resumo', params: {'p_colaborador_id': meuId});
+    return Map<String, dynamic>.from(res as Map);
   }
 
   /// Saldo de Polens do colaborador logado.
