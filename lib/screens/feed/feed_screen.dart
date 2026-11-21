@@ -33,6 +33,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/gestures.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'comentarios_sheet.dart';
+import '../../widgets/assinatura_pendente_card.dart';
 
 const _douradoResposta = Color(0xFFB8860B);
 
@@ -1285,6 +1287,8 @@ class _FeedScreenState extends State<FeedScreen> {
         _buildPesquisaExperienciaCard(),
       for (final a in _avaliacoesPendentes) _buildAvaliacaoPendenteCard(a),
       if (_pesquisasPendentes.isNotEmpty) _buildPesquisasPendentesCard(),
+      // Atendimento registrado pela profissional, esperando minha assinatura.
+      const AssinaturaPendenteCard(),
       for (final a in _agendamentosSaude) _buildAgendamentoSaudeCard(a),
       if (_exameAgendado != null) _buildExameCard(_exameAgendado!),
       // "Prepare-se para o almoço" (se a Nutrição ligou e estiver no horário).
@@ -1744,6 +1748,7 @@ class _FeedScreenState extends State<FeedScreen> {
               titulo: p['titulo'] as String? ?? 'Período de Experiência',
               anonima: p['anonima'] as bool? ?? false,
               pedirOptIn: p['pedir_opt_in'] as bool? ?? false,
+              imagemUrl: p['imagem_url'] as String?,
             ),
           ),
         );
@@ -3708,6 +3713,12 @@ class _PostCard extends StatelessWidget {
               key: ValueKey('reacoes_${post.id}'),
               postId: post.id,
               meuId: meuId,
+              ladoDireito: ComentariosLinha(
+                key: ValueKey('coment_${post.id}'),
+                postId: post.id,
+                criadoEm: post.criadoEm,
+                permiteComunicado: post.permiteComentarios,
+              ),
             ),
         ],
       ),
@@ -4007,7 +4018,13 @@ class _PostCard extends StatelessWidget {
 class _ReacoesBar extends StatefulWidget {
   final int postId;
   final int? meuId;
-  const _ReacoesBar({super.key, required this.postId, required this.meuId});
+  /// Botão ao lado do "Curtir" (comentários).
+  final Widget? ladoDireito;
+  const _ReacoesBar(
+      {super.key,
+      required this.postId,
+      required this.meuId,
+      this.ladoDireito});
 
   @override
   State<_ReacoesBar> createState() => _ReacoesBarState();
@@ -4172,6 +4189,7 @@ class _ReacoesBarState extends State<_ReacoesBar> {
               ),
             ),
           ),
+        Row(children: [
         TapRegion(
           groupId: widget.postId,
           child: Padding(
@@ -4179,7 +4197,6 @@ class _ReacoesBarState extends State<_ReacoesBar> {
             child: GestureDetector(
               onTap: _alternarOverlay,
               child: Container(
-                width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.start,
@@ -4212,6 +4229,8 @@ class _ReacoesBarState extends State<_ReacoesBar> {
             ),
           ),
         ),
+        if (widget.ladoDireito != null) widget.ladoDireito!,
+        ]),
       ],
     );
   }

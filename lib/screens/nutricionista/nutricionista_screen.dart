@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/app_theme.dart';
 import '../../services/api_service.dart';
+import '../../widgets/meus_agendamentos.dart';
 
 // ── Model ─────────────────────────────────────────────────────────────────────
 
@@ -17,6 +18,8 @@ class NutricionistaAgendamentoModel {
   final String? observacao;
   final String? assinaturaUrl;
   final String criadoEm;
+  final bool aguardandoAssinatura;
+  final String? fotoPath;
 
   NutricionistaAgendamentoModel({
     required this.id,
@@ -30,6 +33,8 @@ class NutricionistaAgendamentoModel {
     this.observacao,
     this.assinaturaUrl,
     required this.criadoEm,
+    this.aguardandoAssinatura = false,
+    this.fotoPath,
   });
 
   factory NutricionistaAgendamentoModel.fromJson(Map<String, dynamic> json) {
@@ -46,6 +51,8 @@ class NutricionistaAgendamentoModel {
       observacao: json['observacao'],
       assinaturaUrl: json['assinatura_url'] as String?,
       criadoEm: json['criado_em'] ?? '',
+      aguardandoAssinatura: json['aguardando_assinatura'] == true,
+      fotoPath: json['foto_atendimento_path'] as String?,
     );
   }
 }
@@ -87,10 +94,27 @@ class _NutricionistaScreenState extends State<NutricionistaScreen> {
     }
   }
 
+  // Aba "Meus agendamentos" e assinaturas que esperam por mim.
+  int _aba = 0;
+  int _pendentesAssinatura = 0;
+
+  Future<void> _carregarPendentes() async {
+    final p = (await _api.listarAssinaturasPendentes())
+        .where((e) => e['tipo'] == 'nutricao')
+        .length;
+    if (!mounted) return;
+    setState(() {
+      // Primeira vez com pendência: já abre em Meus agendamentos.
+      if (p > 0 && _pendentesAssinatura == 0 && _aba == 0) _aba = 1;
+      _pendentesAssinatura = p;
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     _carregar();
+    _carregarPendentes();
   }
 
   Future<void> _carregar() async {
@@ -332,6 +356,11 @@ class _NutricionistaScreenState extends State<NutricionistaScreen> {
               ],
             ),
           ),
+          AbasAgendamento(
+            aba: _aba,
+            pendentes: _pendentesAssinatura,
+            onChanged: (v) => setState(() => _aba = v),
+          ),
           Expanded(
                   child: Container(
                     clipBehavior: Clip.antiAlias,
@@ -341,7 +370,10 @@ class _NutricionistaScreenState extends State<NutricionistaScreen> {
                         top: Radius.circular(28),
                       ),
                     ),
-                    child: _loading
+                    child: _aba == 1
+                        ? MeusAgendamentosView(
+                            tipo: 'nutricao', onMudou: _carregarPendentes)
+                        : _loading
                         ? const Center(child: CircularProgressIndicator())
                         : _erro != null
                             ? Center(

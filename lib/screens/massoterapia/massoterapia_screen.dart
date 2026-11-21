@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/app_theme.dart';
 import '../../models/massoterapia_model.dart';
 import '../../services/api_service.dart';
+import '../../widgets/meus_agendamentos.dart';
 
 class MassoterapiaScreen extends StatefulWidget {
   const MassoterapiaScreen({super.key});
@@ -52,10 +53,27 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
     }
   }
 
+  // Aba "Meus agendamentos" e assinaturas que esperam por mim.
+  int _aba = 0;
+  int _pendentesAssinatura = 0;
+
+  Future<void> _carregarPendentes() async {
+    final p = (await _api.listarAssinaturasPendentes())
+        .where((e) => e['tipo'] == 'massoterapia')
+        .length;
+    if (!mounted) return;
+    setState(() {
+      // Primeira vez com pendência: já abre em Meus agendamentos.
+      if (p > 0 && _pendentesAssinatura == 0 && _aba == 0) _aba = 1;
+      _pendentesAssinatura = p;
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     _carregar();
+    _carregarPendentes();
   }
 
   Future<void> _carregar() async {
@@ -581,6 +599,11 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
               ],
             ),
           ),
+          AbasAgendamento(
+            aba: _aba,
+            pendentes: _pendentesAssinatura,
+            onChanged: (v) => setState(() => _aba = v),
+          ),
           Expanded(
             child: Container(
               width: double.infinity,
@@ -591,7 +614,10 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                   top: Radius.circular(28),
                 ),
               ),
-              child: _loading
+              child: _aba == 1
+                  ? MeusAgendamentosView(
+                      tipo: 'massoterapia', onMudou: _carregarPendentes)
+                  : _loading
                   ? _buildLoading()
                   : _erro != null
                   ? _buildErro()

@@ -3998,6 +3998,134 @@ class ApiService {
     return ColaboradorModel.fromJson(data);
   }
 
+  // ── Atendimentos: assinatura do colaborador e foto (massoterapia/nutrição) ─
+  // tipo = 'massoterapia' | 'nutricao'. As regras (quem pode assinar, quem vê
+  // a foto) ficam no banco; ver migration 20261121130000.
+
+  String _tabelaAtendimento(String tipo) => tipo == 'nutricao'
+      ? 'nutricionista_agendamentos'
+      : 'massoterapia_agendamentos';
+
+  /// Meus atendimentos (os que agendei e, na massoterapia, os que fiz como
+  /// substituto), mais recentes primeiro.
+  Future<List<Map<String, dynamic>>> listarMeusAtendimentos(String tipo) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return [];
+    final ehMasso = tipo != 'nutricao';
+    final res = await _client
+        .from(_tabelaAtendimento(tipo))
+        .select(ehMasso
+            ? 'id, colaborador_id, data, horario, status, aguardando_assinatura, assinatura_url, substituto_colaborador_id, substituto_nome'
+            : 'id, colaborador_id, data, horario, status, aguardando_assinatura, assinatura_url')
+        .or(ehMasso
+            ? 'colaborador_id.eq.$meuId,substituto_colaborador_id.eq.$meuId'
+            : 'colaborador_id.eq.$meuId')
+        .order('data', ascending: false)
+        .order('horario', ascending: false)
+        .limit(60);
+    return List<Map<String, dynamic>>.from(res as List);
+  }
+
+  /// Quantos atendimentos estão esperando a MINHA assinatura (card do feed).
+  Future<List<Map<String, dynamic>>> listarAssinaturasPendentes() async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return [];
+    final out = <Map<String, dynamic>>[];
+    try {
+      final m = await _client
+          .from('massoterapia_agendamentos')
+          .select('id, data, horario')
+          .eq('aguardando_assinatura', true)
+          .or('colaborador_id.eq.$meuId,substituto_colaborador_id.eq.$meuId');
+      for (final r in (m as List)) {
+        out.add({...Map<String, dynamic>.from(r as Map), 'tipo': 'massoterapia'});
+      }
+      final n = await _client
+          .from('nutricionista_agendamentos')
+          .select('id, data, horario')
+          .eq('aguardando_assinatura', true)
+          .eq('colaborador_id', meuId);
+      for (final r in (n as List)) {
+        out.add({...Map<String, dynamic>.from(r as Map), 'tipo': 'nutricao'});
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// Colaborador assina no próprio celular: sobe a imagem e confirma no banco.
+  Future<void> assinarAtendimento({
+    required String tipo,
+    required int id,
+    required Uint8List bytes,
+  }) async {
+    final url = tipo == 'nutricao'
+        ? await uploadAssinaturaNutricionista(agendamentoId: id, bytes: bytes)
+        : await uploadAssinaturaMassoterapia(agendamentoId: id, bytes: bytes);
+    try {
+      await _client.rpc('atendimento_assinar',
+          params: {'p_tipo': tipo, 'p_id': id, 'p_assinatura_url': url});
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// Profissional pede a assinatura no app do colaborador.
+  Future<void> pedirAssinaturaAtendimento({
+    required String tipo,
+    required int id,
+    int? substitutoId,
+  }) async {
+    try {
+      await _client.rpc('atendimento_pedir_assinatura', params: {
+        'p_tipo': tipo,
+        'p_id': id,
+        if (substitutoId != null) 'p_substituto_id': substitutoId,
+      });
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  Future<void> cancelarPedidoAssinatura(
+      {required String tipo, required int id}) async {
+    try {
+      await _client.rpc('atendimento_cancelar_pedido',
+          params: {'p_tipo': tipo, 'p_id': id});
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// Foto do atendimento (só a equipe vê): bucket privado, guarda o caminho.
+  Future<void> enviarFotoAtendimento({
+    required String tipo,
+    required int id,
+    required Uint8List bytes,
+  }) async {
+    final path =
+        '$tipo/$id/${DateTime.now().millisecondsSinceEpoch}.jpg';
+    await _client.storage.from('fotos-atendimento').uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true),
+        );
+    await _client.from(_tabelaAtendimento(tipo)).update({
+      'foto_atendimento_path': path,
+      'foto_atendimento_em': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', id);
+  }
+
+  /// Link temporário da foto (a equipe abre pela tela de admin).
+  Future<String?> linkFotoAtendimento(String path) async {
+    try {
+      return await _client.storage
+          .from('fotos-atendimento')
+          .createSignedUrl(path, 600);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Faz upload da assinatura PNG no Storage e retorna a URL pública.
   /// Bucket: 'assinaturas-massoterapia' (crie no Supabase com acesso público).
   Future<String> uploadAssinaturaMassoterapia({
@@ -5782,6 +5910,7 @@ class ApiService {
           destinatario: 'todos',
           criadoEm: _parseComunicadoTs(c['criado_em'] as String),
           enqueteId: (c['enquete_id'] as num?)?.toInt(),
+          permiteComentarios: c['permite_comentarios'] == true,
         );
       }).toList();
 
@@ -5916,7 +6045,7 @@ class ApiService {
       if (lista.isEmpty) return;
       final res = await _client
           .from(tabela)
-          .select('$coluna, colaborador_id, tipo, colaboradores(nome, foto_url)')
+          .select('$coluna, colaborador_id, tipo, colaboradores(nome, foto_url, setor)')
           .inFilter(coluna, lista);
       final porId = {for (final id in lista) id: <Map<String, dynamic>>[]};
       for (final r in res as List) {
@@ -5932,13 +6061,123 @@ class ApiService {
     ]);
   }
 
+  // ── Comentários no feed ──────────────────────────────────────────────────
+  // Regras (chave geral, comunicados, posts a partir de uma data, suspensão de
+  // quem foi punido) ficam no servidor; aqui só lemos a config para esconder o
+  // botão quando não há comentário liberado.
+  Map<String, dynamic>? _cfgComentarios;
+  DateTime? _cfgComentariosEm;
+
+  Future<Map<String, dynamic>> comentariosConfig({bool forcar = false}) async {
+    final em = _cfgComentariosEm;
+    if (!forcar &&
+        _cfgComentarios != null &&
+        em != null &&
+        DateTime.now().difference(em) < const Duration(seconds: 45)) {
+      return _cfgComentarios!;
+    }
+    try {
+      final r = await _client
+          .from('comentarios_config')
+          .select()
+          .eq('id', 1)
+          .maybeSingle();
+      _cfgComentarios = r ?? {'ligado': false};
+    } catch (_) {
+      _cfgComentarios = {'ligado': false};
+    }
+    _cfgComentariosEm = DateTime.now();
+    return _cfgComentarios!;
+  }
+
+  /// Este post/comunicado aceita comentário agora? ([postId] negativo =
+  /// comunicado, como nas reações.)
+  bool comentariosLiberadosPara(
+      Map<String, dynamic> cfg, int postId, DateTime criadoEm,
+      {bool permiteComunicado = false}) {
+    if (cfg['ligado'] != true) return false;
+    if (postId < 0) return permiteComunicado;
+    if (cfg['posts_ativo'] != true) return false;
+    final desde = DateTime.tryParse(cfg['posts_a_partir_de'] as String? ?? '');
+    return desde != null && !criadoEm.isBefore(desde);
+  }
+
+  Future<List<Map<String, dynamic>>> listarComentarios(int postId) async {
+    final res = await _client
+        .from('feed_comentarios')
+        .select(
+            'id, parent_id, autor_id, conteudo, criado_em, colaboradores(nome, foto_url, setor)')
+        .eq('post_id', postId)
+        .order('criado_em', ascending: true)
+        .limit(500);
+    return List<Map<String, dynamic>>.from(res as List);
+  }
+
+  Future<int> contarComentarios(int postId) async {
+    try {
+      final res = await _client
+          .from('feed_comentarios')
+          .select('id')
+          .eq('post_id', postId)
+          .limit(1000);
+      return (res as List).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Grava o comentário. As regras são verificadas no servidor; se barrar
+  /// (desativado, suspenso...), a mensagem do servidor é devolvida como erro.
+  Future<void> comentarPost({
+    required int postId,
+    required String texto,
+    int? parentId,
+  }) async {
+    try {
+      await _client.from('feed_comentarios').insert({
+        'post_id': postId,
+        'autor_id': colaboradorAtual?.id,
+        'conteudo': texto.trim(),
+        if (parentId != null) 'parent_id': parentId,
+      });
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// A pessoa já aceitou a versão [versao] das regras de comentário?
+  Future<bool> aceitouRegrasComentario(int versao) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return false;
+    try {
+      final r = await _client
+          .from('comentarios_aceites')
+          .select('id')
+          .eq('colaborador_id', meuId)
+          .eq('versao', versao)
+          .maybeSingle();
+      return r != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Registra o aceite (o servidor grava o texto vigente e a data).
+  Future<void> aceitarRegrasComentario() async {
+    await _client.rpc('app_comentarios_aceitar_regras');
+  }
+
+  Future<void> apagarComentario(int id) async {
+    await _client.from('feed_comentarios').delete().eq('id', id);
+  }
+
   Future<List<Map<String, dynamic>>> buscarReacoesPost(int postId) async {
     final emCache = _cacheReacoes[postId];
     if (emCache != null) return List<Map<String, dynamic>>.from(emCache);
     final ehComunicado = postId < 0;
     final res = await _client
         .from(ehComunicado ? 'comunicado_reacoes' : 'feed_post_reacoes')
-        .select('colaborador_id, tipo, colaboradores(nome, foto_url)')
+        .select('colaborador_id, tipo, colaboradores(nome, foto_url, setor)')
         .eq(ehComunicado ? 'comunicado_id' : 'post_id', ehComunicado ? -postId : postId);
     return List<Map<String, dynamic>>.from(res as List);
   }

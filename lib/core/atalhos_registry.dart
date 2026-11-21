@@ -176,12 +176,16 @@ Future<List<AtalhoDef>> atalhosVisiveis() async {
   final resultados = await Future.wait([
     api.setorTemMassoterapia(api.colaboradorAtual?.setor),
     api.filialTemNutricaoConfigurada(filial),
+    // Contracheque: só aparece se o DP já liberou alguma competência.
+    api.listarCompetenciasContracheque().then((l) => l.isNotEmpty).catchError((_) => true),
   ]);
   final massoterapiaDisponivel = resultados[0];
   final nutricaoDisponivel = resultados[1];
+  final contrachequeDisponivel = resultados[2];
   return atalhosDisponiveis
       .where((a) => a.id != 'massoterapia' || massoterapiaDisponivel)
       .where((a) => a.id != 'nutricionista' || nutricaoDisponivel)
+      .where((a) => a.id != 'contracheque' || contrachequeDisponivel)
       .toList();
 }
 

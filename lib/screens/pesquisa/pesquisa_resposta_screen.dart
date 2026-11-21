@@ -10,6 +10,9 @@ class PesquisaRespostaScreen extends StatefulWidget {
   final bool pedirOptIn;
   final String? descricao;
 
+  /// Imagem de topo (opcional) cadastrada no admin.
+  final String? imagemUrl;
+
   const PesquisaRespostaScreen({
     super.key,
     required this.pesquisaId,
@@ -17,6 +20,7 @@ class PesquisaRespostaScreen extends StatefulWidget {
     required this.anonima,
     this.pedirOptIn = false,
     this.descricao,
+    this.imagemUrl,
   });
 
   @override
@@ -389,11 +393,17 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
                                 child: ListView.separated(
                                   padding: const EdgeInsets.fromLTRB(
                                       16, 24, 16, 16),
-                                  itemCount: _perguntas.length,
+                                  itemCount: _perguntas.length +
+                                      (_temBanner ? 1 : 0),
                                   separatorBuilder: (_, __) =>
                                       const SizedBox(height: 16),
-                                  itemBuilder: (context, i) =>
-                                      _cardPergunta(_perguntas[i], i),
+                                  itemBuilder: (context, i) {
+                                    if (_temBanner) {
+                                      if (i == 0) return _bannerPesquisa();
+                                      i -= 1;
+                                    }
+                                    return _cardPergunta(_perguntas[i], i);
+                                  },
                                 ),
                               ),
                               // Botão enviar
@@ -554,6 +564,29 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
     );
   }
 
+  bool get _temBanner => (widget.imagemUrl ?? '').trim().isNotEmpty;
+
+  /// Imagem de topo da pesquisa (opcional), cadastrada no admin.
+  Widget _bannerPesquisa() {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(18),
+      child: Image.network(
+        widget.imagemUrl!.trim(),
+        width: double.infinity,
+        fit: BoxFit.fitWidth,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+        loadingBuilder: (_, child, prog) => prog == null
+            ? child
+            : const SizedBox(
+                height: 120,
+                child: Center(
+                  child: CircularProgressIndicator(color: AppColors.magenta),
+                ),
+              ),
+      ),
+    );
+  }
+
   Widget _cardPergunta(Map<String, dynamic> p, int index) {
     final id = p['id'] as int;
     final texto = p['texto'] as String? ?? '';
@@ -617,6 +650,10 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
 
           // Resposta conforme o tipo
           if (tipo == 'texto' || tipo == 'texto_livre') _respostaTexto(id),
+          if (tipo == 'texto_curto') _respostaTextoCurto(id),
+          if (tipo == 'lista_suspensa') _respostaLista(id, opcoes),
+          if (tipo == 'data') _respostaData(id),
+          if (tipo == 'hora') _respostaHora(id),
           if (tipo == 'multipla_escolha') _respostaMultipla(id, opcoes),
           if (tipo == 'checkbox') _respostaCheckbox(id, opcoes),
           if (tipo == 'escala')
@@ -661,6 +698,123 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
         ),
         contentPadding: const EdgeInsets.all(12),
       ),
+    );
+  }
+
+  // ── Texto curto (uma linha) ────────────────────────────────────────
+  InputDecoration _decoCampo(String hint, {IconData? icone}) => InputDecoration(
+        hintText: hint,
+        hintStyle: AppTextStyles.corpoCinza,
+        suffixIcon:
+            icone == null ? null : Icon(icone, color: AppColors.magenta),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: AppColors.magenta),
+        ),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      );
+
+  Widget _respostaTextoCurto(int id) {
+    final ctrl = _textoControllers.putIfAbsent(
+        id, () => TextEditingController(text: _respostas[id] as String? ?? ''));
+    return TextField(
+      controller: ctrl,
+      maxLines: 1,
+      maxLength: 150,
+      style: AppTextStyles.corpoNormal,
+      onChanged: (v) {
+        _respostas[id] = v;
+        _agendarRascunho();
+      },
+      decoration:
+          _decoCampo('Digite sua resposta...').copyWith(counterText: ''),
+    );
+  }
+
+  // ── Lista suspensa ─────────────────────────────────────────────────
+  Widget _respostaLista(int id, List<String> opcoes) {
+    final atual = opcoes.contains(_respostas[id]) ? _respostas[id] as String : null;
+    return DropdownButtonFormField<String>(
+      value: atual,
+      isExpanded: true,
+      borderRadius: BorderRadius.circular(12),
+      style: AppTextStyles.corpoNormal,
+      decoration: _decoCampo('Selecione...'),
+      items: [
+        for (final o in opcoes)
+          DropdownMenuItem(
+              value: o, child: Text(o, overflow: TextOverflow.ellipsis)),
+      ],
+      onChanged: (v) {
+        if (v != null) setState(() => _respostas[id] = v);
+      },
+    );
+  }
+
+  // ── Data ───────────────────────────────────────────────────────────
+  Widget _respostaData(int id) {
+    final ctrl = _textoControllers.putIfAbsent(
+        id, () => TextEditingController(text: _respostas[id] as String? ?? ''));
+    return TextField(
+      controller: ctrl,
+      readOnly: true,
+      style: AppTextStyles.corpoNormal,
+      decoration: _decoCampo('dd/mm/aaaa', icone: Icons.event_rounded),
+      onTap: () async {
+        final hoje = DateTime.now();
+        var inicial = hoje;
+        final m = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch(ctrl.text);
+        if (m != null) {
+          inicial = DateTime(int.parse(m.group(3)!), int.parse(m.group(2)!),
+              int.parse(m.group(1)!));
+        }
+        final d = await showDatePicker(
+          context: context,
+          initialDate: inicial,
+          firstDate: DateTime(1940),
+          lastDate: DateTime(hoje.year + 10),
+        );
+        if (d == null) return;
+        final txt =
+            '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+        ctrl.text = txt;
+        setState(() => _respostas[id] = txt);
+      },
+    );
+  }
+
+  // ── Hora ───────────────────────────────────────────────────────────
+  Widget _respostaHora(int id) {
+    final ctrl = _textoControllers.putIfAbsent(
+        id, () => TextEditingController(text: _respostas[id] as String? ?? ''));
+    return TextField(
+      controller: ctrl,
+      readOnly: true,
+      style: AppTextStyles.corpoNormal,
+      decoration: _decoCampo('hh:mm', icone: Icons.schedule_rounded),
+      onTap: () async {
+        var inicial = TimeOfDay.now();
+        final m = RegExp(r'^(\d{2}):(\d{2})$').firstMatch(ctrl.text);
+        if (m != null) {
+          inicial = TimeOfDay(
+              hour: int.parse(m.group(1)!), minute: int.parse(m.group(2)!));
+        }
+        final t = await showTimePicker(
+          context: context,
+          initialTime: inicial,
+          builder: (ctx, child) => MediaQuery(
+            data: MediaQuery.of(ctx).copyWith(alwaysUse24HourFormat: true),
+            child: child!,
+          ),
+        );
+        if (t == null) return;
+        final txt =
+            '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+        ctrl.text = txt;
+        setState(() => _respostas[id] = txt);
+      },
     );
   }
 
