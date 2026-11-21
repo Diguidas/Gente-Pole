@@ -176,8 +176,16 @@ Future<List<AtalhoDef>> atalhosVisiveis() async {
   final resultados = await Future.wait([
     api.setorTemMassoterapia(api.colaboradorAtual?.setor),
     api.filialTemNutricaoConfigurada(filial),
-    // Contracheque: só aparece se o DP já liberou alguma competência.
-    api.listarCompetenciasContracheque().then((l) => l.isNotEmpty).catchError((_) => true),
+    // Contracheque: só aparece com a chave geral ligada pelo DP/RH E com ao
+    // menos uma competência liberada (igual ao menu de Serviços).
+    (() async {
+      try {
+        if (!await api.folhaContrachequeAtiva()) return false;
+        return (await api.listarCompetenciasContracheque()).isNotEmpty;
+      } catch (_) {
+        return true; // na dúvida, não esconde
+      }
+    })(),
   ]);
   final massoterapiaDisponivel = resultados[0];
   final nutricaoDisponivel = resultados[1];
