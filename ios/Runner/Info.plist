@@ -27,7 +27,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>O Gente Pole usa a câmera para fotografar documentos no processo admissional.</string>
+	<string>O Gente Pole usa a câmera para fotografar documentos no processo admissional e para registrar a foto dos atendimentos de massoterapia e nutrição.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>O Gente Pole acessa sua galeria para selecionar documentos e fotos no processo admissional.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
@@ -64,6 +64,8 @@
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

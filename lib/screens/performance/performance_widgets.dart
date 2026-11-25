@@ -118,6 +118,7 @@ class PerformanceCard extends StatelessWidget {
   final String descricao;
   final VoidCallback onTap;
   final int badge;
+  final Color cor;
 
   const PerformanceCard({
     super.key,
@@ -127,12 +128,13 @@ class PerformanceCard extends StatelessWidget {
     required this.descricao,
     required this.onTap,
     this.badge = 0,
+    this.cor = roxoPerformance,
   });
 
   @override
   Widget build(BuildContext context) {
     final temImg = imagemUrl != null && imagemUrl!.isNotEmpty;
-    final iconePadrao = Icon(icone, color: roxoPerformance, size: 36);
+    final iconePadrao = Icon(icone, color: cor, size: 36);
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Material(
@@ -144,10 +146,10 @@ class PerformanceCard extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: roxoPerformance.withOpacity(0.18)),
+              border: Border.all(color: cor.withOpacity(0.18)),
               boxShadow: [
                 BoxShadow(
-                  color: roxoPerformance.withOpacity(0.10),
+                  color: cor.withOpacity(0.10),
                   blurRadius: 14,
                   offset: const Offset(0, 4),
                 ),
@@ -193,7 +195,7 @@ class PerformanceCard extends StatelessWidget {
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 8, vertical: 2),
                             decoration: BoxDecoration(
-                              color: roxoPerformance,
+                              color: cor,
                               borderRadius: BorderRadius.circular(20),
                             ),
                             child: Text('$badge',
@@ -204,12 +206,12 @@ class PerformanceCard extends StatelessWidget {
                           ),
                           const SizedBox(width: 6),
                         ],
-                        const Icon(Icons.chevron_right_rounded,
-                            color: roxoPerformance),
+                        Icon(Icons.chevron_right_rounded,
+                            color: cor),
                       ],
                     ),
                   ),
-                  Container(height: 4, color: roxoPerformance),
+                  Container(height: 4, color: cor),
                 ],
               ),
             ),
@@ -223,15 +225,19 @@ class PerformanceCard extends StatelessWidget {
 class PerformanceScaffold extends StatelessWidget {
   final String titulo;
   final List<Widget> children;
+  final Color cor;
   const PerformanceScaffold(
-      {super.key, required this.titulo, required this.children});
+      {super.key,
+      required this.titulo,
+      required this.children,
+      this.cor = roxoPerformance});
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FC),
       appBar: AppBar(
-        backgroundColor: roxoPerformance,
+        backgroundColor: cor,
         foregroundColor: Colors.white,
         elevation: 0,
         title: Text(titulo,

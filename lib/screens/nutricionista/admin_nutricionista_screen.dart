@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import '../../core/app_theme.dart';
 import '../../services/api_service.dart';
+import 'package:image_picker/image_picker.dart';
 import '../login_screen.dart';
 import 'nutricionista_screen.dart' show NutricionistaAgendamentoModel;
 
@@ -112,6 +113,127 @@ class _AdminNutricionistaScreenState
         backgroundColor: AppColors.erro,
       ));
       _carregar();
+    }
+  }
+
+  // ── Como o colaborador vai assinar? ─────────────────────────────────────────
+  Future<void> _escolherModo(NutricionistaAgendamentoModel ag) async {
+    final modo = await showModalBottomSheet<String>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Como o colaborador vai assinar?',
+                  style:
+                      TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(ag.nomeColaborador,
+                  style: const TextStyle(
+                      fontSize: 12.5, color: AppColors.cinzaTexto)),
+              const SizedBox(height: 14),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: Color(0xFFE2E8F0))),
+                leading: const Icon(Icons.draw_outlined,
+                    color: AppColors.magenta),
+                title: const Text('Assinar agora, neste celular'),
+                subtitle: const Text('O colaborador assina aqui, na sua tela.'),
+                onTap: () => Navigator.pop(ctx, 'aqui'),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: Color(0xFFE2E8F0))),
+                leading: const Icon(Icons.phone_iphone_rounded,
+                    color: AppColors.sucesso),
+                title: const Text('Pedir a assinatura no app dele'),
+                subtitle: const Text(
+                    'Ele recebe um aviso e assina no celular dele. A consulta só conclui depois disso.'),
+                onTap: () => Navigator.pop(ctx, 'app'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (modo == null || !mounted) return;
+    if (modo == 'aqui') {
+      await _abrirAssinatura(ag);
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      await ApiService().pedirAssinaturaAtendimento(tipo: 'nutricao', id: ag.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Pedido enviado. O colaborador foi avisado.'),
+          backgroundColor: AppColors.sucesso,
+        ));
+      }
+      _carregar();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.erro,
+        ));
+      }
+    }
+  }
+
+  Future<void> _desfazerPedido(NutricionistaAgendamentoModel ag) async {
+    try {
+      await ApiService().cancelarPedidoAssinatura(tipo: 'nutricao', id: ag.id);
+      _carregar();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e.toString().replaceFirst('Exception: ', '')),
+        backgroundColor: AppColors.erro,
+      ));
+    }
+  }
+
+  // ── Foto do atendimento (só a equipe vê) ────────────────────────────────────
+  Future<void> _tirarFoto(NutricionistaAgendamentoModel ag) async {
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.camera,
+      maxWidth: 1600,
+      imageQuality: 80,
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _loading = true);
+    try {
+      await ApiService().enviarFotoAtendimento(
+        tipo: 'nutricao',
+        id: ag.id,
+        bytes: await picked.readAsBytes(),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Foto do atendimento registrada.'),
+          backgroundColor: AppColors.sucesso,
+        ));
+      }
+      _carregar();
+    } catch (e) {
+      debugPrint('Erro ao enviar foto: $e');
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Não foi possível enviar a foto.'),
+          backgroundColor: AppColors.erro,
+        ));
+      }
     }
   }
 
@@ -290,7 +412,10 @@ class _AdminNutricionistaScreenState
                           const SizedBox(height: 10),
                       itemBuilder: (_, i) => _CardAgendamento(
                         agendamento: _agendamentos[i],
-                        onVeio: () => _abrirAssinatura(_agendamentos[i]),
+                        onVeio: () => _escolherModo(_agendamentos[i]),
+                        onAssinarAqui: () => _abrirAssinatura(_agendamentos[i]),
+                        onDesfazerPedido: () => _desfazerPedido(_agendamentos[i]),
+                        onFoto: () => _tirarFoto(_agendamentos[i]),
                         onNaoVeio: () => _marcarNaoVeio(_agendamentos[i]),
                       ),
                     ),
@@ -323,11 +448,17 @@ class _CardAgendamento extends StatelessWidget {
   final NutricionistaAgendamentoModel agendamento;
   final VoidCallback onVeio;
   final VoidCallback onNaoVeio;
+  final VoidCallback onAssinarAqui;
+  final VoidCallback onDesfazerPedido;
+  final VoidCallback onFoto;
 
   const _CardAgendamento({
     required this.agendamento,
     required this.onVeio,
     required this.onNaoVeio,
+    required this.onAssinarAqui,
+    required this.onDesfazerPedido,
+    required this.onFoto,
   });
 
   @override
@@ -433,8 +564,80 @@ class _CardAgendamento extends StatelessWidget {
                       fontWeight: FontWeight.w500)),
             ]),
           ],
+          // Foto do atendimento (só a equipe vê)
+          if (ag.status != 'CANCELADO' && ag.status != 'NAO_VEIO') ...[
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: onFoto,
+                icon: Icon(
+                    (ag.fotoPath ?? '').isNotEmpty
+                        ? Icons.photo_camera_back_rounded
+                        : Icons.photo_camera_outlined,
+                    size: 16,
+                    color: (ag.fotoPath ?? '').isNotEmpty
+                        ? AppColors.sucesso
+                        : AppColors.cinzaTexto),
+                label: Text(
+                    (ag.fotoPath ?? '').isNotEmpty
+                        ? 'Foto registrada · trocar'
+                        : 'Foto do atendimento',
+                    style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: (ag.fotoPath ?? '').isNotEmpty
+                            ? AppColors.sucesso
+                            : AppColors.cinzaTexto)),
+              ),
+            ),
+          ],
+          // Aguardando a assinatura do colaborador (pedido no app dele)
+          if (ag.aguardandoAssinatura) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF59E0B).withOpacity(0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: const Row(children: [
+                Icon(Icons.hourglass_top_rounded,
+                    size: 15, color: Color(0xFFB45309)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                      'Aguardando a assinatura do colaborador no app dele.',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFFB45309),
+                          fontWeight: FontWeight.w600)),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: onDesfazerPedido,
+                  child: const Text('Desfazer pedido'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: onAssinarAqui,
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.sucesso),
+                  child: const Text('Assinar aqui',
+                      style: TextStyle(color: Colors.white)),
+                ),
+              ),
+            ]),
+          ],
           // Botões
-          if (pendente) ...[
+          if (pendente && !ag.aguardandoAssinatura) ...[
             const SizedBox(height: 14),
             Row(children: [
               Expanded(
@@ -461,7 +664,7 @@ class _CardAgendamento extends StatelessWidget {
                   onPressed: onVeio,
                   icon: const Icon(Icons.draw_outlined,
                       size: 16, color: Colors.white),
-                  label: const Text('Veio — assinar',
+                  label: const Text('Veio',
                       style: TextStyle(
                           fontSize: 13,
                           color: Colors.white,

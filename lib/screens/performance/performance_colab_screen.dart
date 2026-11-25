@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../services/api_service.dart';
 import '../avaliacao/avaliacao_screen.dart';
-import '../feedback/feedback_screen.dart';
+import '../feedback/feedback_gestor_colab_screen.dart';
 import '../avaliacao/avaliar_colegas_screen.dart';
 import '../avaliacao/periodo_experiencia_screen.dart';
 import '../pdi/pdi_screen.dart';
@@ -56,8 +56,8 @@ class _PerformanceColabScreenState extends State<PerformanceColabScreen> {
     } catch (_) {}
     int naoLidos = 0;
     try {
-      naoLidos = await _api.contarFeedbacksNaoLidos() +
-          await _api.contarFeedbacksGestorNaoLidos();
+      // Feedback é só líder → liderado: conta só o que o gestor enviou.
+      naoLidos = await _api.contarFeedbacksGestorNaoLidos();
     } catch (_) {}
     if (!mounted) return;
     setState(() {
@@ -107,19 +107,19 @@ class _PerformanceColabScreenState extends State<PerformanceColabScreen> {
           onTap: () => _abrir(const AvaliarColegasScreen()),
         ),
         PerformanceCard(
+          icone: Icons.forum_outlined,
+          imagemUrl: _visual['feedback'],
+          titulo: 'Feedback',
+          descricao: 'Veja os feedbacks que recebeu e peça um ao seu gestor',
+          badge: _feedbackNaoLidos,
+          onTap: () => _abrir(const FeedbackGestorColabScreen()),
+        ),
+        PerformanceCard(
           icone: Icons.flag_outlined,
           imagemUrl: _visual['pdi'],
           titulo: 'Meu PDI',
           descricao: 'Acompanhe seu plano de desenvolvimento',
           onTap: () => _abrir(const PdiScreen()),
-        ),
-        PerformanceCard(
-          icone: Icons.forum_outlined,
-          imagemUrl: _visual['feedback'],
-          titulo: 'Feedback',
-          descricao: 'Envie, receba e peça feedback ao seu gestor',
-          badge: _feedbackNaoLidos,
-          onTap: () => _abrir(const FeedbackScreen()),
         ),
       ],
     );

@@ -3998,6 +3998,134 @@ class ApiService {
     return ColaboradorModel.fromJson(data);
   }
 
+  // ── Atendimentos: assinatura do colaborador e foto (massoterapia/nutrição) ─
+  // tipo = 'massoterapia' | 'nutricao'. As regras (quem pode assinar, quem vê
+  // a foto) ficam no banco; ver migration 20261121130000.
+
+  String _tabelaAtendimento(String tipo) => tipo == 'nutricao'
+      ? 'nutricionista_agendamentos'
+      : 'massoterapia_agendamentos';
+
+  /// Meus atendimentos (os que agendei e, na massoterapia, os que fiz como
+  /// substituto), mais recentes primeiro.
+  Future<List<Map<String, dynamic>>> listarMeusAtendimentos(String tipo) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return [];
+    final ehMasso = tipo != 'nutricao';
+    final res = await _client
+        .from(_tabelaAtendimento(tipo))
+        .select(ehMasso
+            ? 'id, colaborador_id, data, horario, status, aguardando_assinatura, assinatura_url, substituto_colaborador_id, substituto_nome'
+            : 'id, colaborador_id, data, horario, status, aguardando_assinatura, assinatura_url')
+        .or(ehMasso
+            ? 'colaborador_id.eq.$meuId,substituto_colaborador_id.eq.$meuId'
+            : 'colaborador_id.eq.$meuId')
+        .order('data', ascending: false)
+        .order('horario', ascending: false)
+        .limit(60);
+    return List<Map<String, dynamic>>.from(res as List);
+  }
+
+  /// Quantos atendimentos estão esperando a MINHA assinatura (card do feed).
+  Future<List<Map<String, dynamic>>> listarAssinaturasPendentes() async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return [];
+    final out = <Map<String, dynamic>>[];
+    try {
+      final m = await _client
+          .from('massoterapia_agendamentos')
+          .select('id, data, horario')
+          .eq('aguardando_assinatura', true)
+          .or('colaborador_id.eq.$meuId,substituto_colaborador_id.eq.$meuId');
+      for (final r in (m as List)) {
+        out.add({...Map<String, dynamic>.from(r as Map), 'tipo': 'massoterapia'});
+      }
+      final n = await _client
+          .from('nutricionista_agendamentos')
+          .select('id, data, horario')
+          .eq('aguardando_assinatura', true)
+          .eq('colaborador_id', meuId);
+      for (final r in (n as List)) {
+        out.add({...Map<String, dynamic>.from(r as Map), 'tipo': 'nutricao'});
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// Colaborador assina no próprio celular: sobe a imagem e confirma no banco.
+  Future<void> assinarAtendimento({
+    required String tipo,
+    required int id,
+    required Uint8List bytes,
+  }) async {
+    final url = tipo == 'nutricao'
+        ? await uploadAssinaturaNutricionista(agendamentoId: id, bytes: bytes)
+        : await uploadAssinaturaMassoterapia(agendamentoId: id, bytes: bytes);
+    try {
+      await _client.rpc('atendimento_assinar',
+          params: {'p_tipo': tipo, 'p_id': id, 'p_assinatura_url': url});
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// Profissional pede a assinatura no app do colaborador.
+  Future<void> pedirAssinaturaAtendimento({
+    required String tipo,
+    required int id,
+    int? substitutoId,
+  }) async {
+    try {
+      await _client.rpc('atendimento_pedir_assinatura', params: {
+        'p_tipo': tipo,
+        'p_id': id,
+        if (substitutoId != null) 'p_substituto_id': substitutoId,
+      });
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  Future<void> cancelarPedidoAssinatura(
+      {required String tipo, required int id}) async {
+    try {
+      await _client.rpc('atendimento_cancelar_pedido',
+          params: {'p_tipo': tipo, 'p_id': id});
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// Foto do atendimento (só a equipe vê): bucket privado, guarda o caminho.
+  Future<void> enviarFotoAtendimento({
+    required String tipo,
+    required int id,
+    required Uint8List bytes,
+  }) async {
+    final path =
+        '$tipo/$id/${DateTime.now().millisecondsSinceEpoch}.jpg';
+    await _client.storage.from('fotos-atendimento').uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true),
+        );
+    await _client.from(_tabelaAtendimento(tipo)).update({
+      'foto_atendimento_path': path,
+      'foto_atendimento_em': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', id);
+  }
+
+  /// Link temporário da foto (a equipe abre pela tela de admin).
+  Future<String?> linkFotoAtendimento(String path) async {
+    try {
+      return await _client.storage
+          .from('fotos-atendimento')
+          .createSignedUrl(path, 600);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Faz upload da assinatura PNG no Storage e retorna a URL pública.
   /// Bucket: 'assinaturas-massoterapia' (crie no Supabase com acesso público).
   Future<String> uploadAssinaturaMassoterapia({
@@ -4218,6 +4346,46 @@ class ApiService {
           .update({'motivo': motivo})
           .eq('colaborador_id', meuId)
           .eq('data', diaDoHumor(DateTime.now()));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Pop-up padrão de ajuda (cadastrado pelo RH) mostrado depois de registrar
+  /// humor ruim/péssimo. Nulo se desligado ou sem texto.
+  Future<Map<String, dynamic>?> buscarAjudaHumorParaColab() async {
+    try {
+      final r = await _client
+          .from('humor_ajuda_config')
+          .select()
+          .eq('id', 1)
+          .maybeSingle();
+      if (r == null) return null;
+      final msg = (r['mensagem'] ?? '').toString().trim();
+      if (r['ativo'] != true || msg.isEmpty) return null;
+      return r;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Mínimo de caracteres da anotação obrigatória (humor ruim/péssimo).
+  static const int minAnotacaoHumorNegativo = 20;
+
+  /// Humor ruim/péssimo: grava o humor (conta no termômetro) e a anotação
+  /// obrigatória, que vai SÓ para o RH — nunca para o feed/endomkt.
+  Future<bool> registrarHumorNegativo(
+      {required int nivel, required String anotacao}) async {
+    final texto = anotacao.trim();
+    if (nivel > 2 || texto.length < minAnotacaoHumorNegativo) return false;
+    try {
+      await _client.rpc('humor_registrar_negativo', params: {
+        'p_nivel': nivel,
+        'p_anotacao': texto,
+        'p_data': diaDoHumor(DateTime.now()),
+      });
+      PontosBus.notificarGanho();
       return true;
     } catch (_) {
       return false;
@@ -4537,6 +4705,7 @@ class ApiService {
           visivel = true;
           break;
         case 'setor':
+        case 'setores': // o painel web grava 'setores'
           visivel = parseLista(envio['setores_alvo']).contains(colab.setor);
           break;
         case 'colaboradores':
@@ -4651,6 +4820,7 @@ class ApiService {
           visivel = true;
           break;
         case 'setor':
+        case 'setores': // o painel web grava 'setores'
           visivel = parseLista(envio['setores_alvo']).contains(colab.setor);
           break;
         case 'colaboradores':
@@ -4708,14 +4878,230 @@ class ApiService {
 
   /// Envia todas as respostas de uma pesquisa.
   /// [respostas] é um Map de pergunta_id → valor (String, int ou bool).
+  /// Gent✦IA: completa/melhora o comentário de uma pergunta da AVD (Edge
+  /// Function `gentia-avd`). Devolve `{ok, texto, modo}` ou `{ok:false, mensagem}`.
+  Future<Map<String, dynamic>> gentiaAvd({
+    required String pergunta,
+    required int nota,
+    required String texto,
+    String? dimensao,
+    String? cargo,
+    String? legendaNota,
+    String intensidade = 'elaborar', // 'elaborar' | 'ajustar'
+    String? instrucao, // pedido de ajuste sobre o texto já gerado
+  }) async {
+    const falha = {
+      'ok': false,
+      'mensagem': 'A Gent✦IA não conseguiu responder agora. Tente de novo.',
+    };
+    try {
+      final res = await _client.functions.invoke('gentia-avd', body: {
+        'pergunta': pergunta,
+        'nota': nota,
+        'texto': texto,
+        'dimensao': dimensao,
+        'cargo': cargo,
+        'legendaNota': legendaNota,
+        'intensidade': intensidade,
+        'instrucao': instrucao,
+      });
+      final d = res.data;
+      return d is Map ? Map<String, dynamic>.from(d) : falha;
+    } on FunctionException catch (e) {
+      final d = e.details;
+      return d is Map ? Map<String, dynamic>.from(d) : falha;
+    } catch (_) {
+      return falha;
+    }
+  }
+
+  /// Quem da equipe já está pronto para receber feedback: tem AVD ou AVPE
+  /// concluída e o gestor ainda não deu feedback depois dela (nem naquele ciclo).
+  /// Devolve `{colaborador_id, tipo, ciclo_nome, concluida_em}`, mais recentes primeiro.
+  Future<List<Map<String, dynamic>>> listarProntosParaFeedback({
+    required List<int> colaboradorIds,
+    required int autorId,
+  }) async {
+    if (colaboradorIds.isEmpty) return [];
+    try {
+      final avs = await _client
+          .from('avaliacoes')
+          .select('id, colaborador_id, ciclo_id, tipo, gestor_em, criado_em')
+          .eq('status', 'concluida')
+          .inFilter('colaborador_id', colaboradorIds);
+      final fbs = await _client
+          .from('avaliacao_feedbacks')
+          .select('colaborador_id, ciclo_id, criado_em')
+          .eq('autor_id', autorId)
+          .inFilter('colaborador_id', colaboradorIds);
+      DateTime? data(dynamic v) =>
+          v == null ? null : DateTime.tryParse('$v')?.toLocal();
+      DateTime quando(Map a) =>
+          data(a['gestor_em']) ??
+          data(a['criado_em']) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+
+      // Mais recente por colaborador + tipo (AVD / AVPE).
+      final ultimas = <String, Map<String, dynamic>>{};
+      for (final a in (avs as List).cast<Map<String, dynamic>>()) {
+        final k = '${a['colaborador_id']}|${a['tipo']}';
+        final atual = ultimas[k];
+        if (atual == null || quando(a).isAfter(quando(atual))) ultimas[k] = a;
+      }
+
+      final feedbacks = (fbs as List).cast<Map<String, dynamic>>();
+      final prontos = ultimas.values.where((a) {
+        final fim = quando(a);
+        final jaDeu = feedbacks.any((f) {
+          if (f['colaborador_id'] != a['colaborador_id']) return false;
+          if (f['ciclo_id'] != null && f['ciclo_id'] == a['ciclo_id']) return true;
+          final fq = data(f['criado_em']);
+          return fq != null && fq.isAfter(fim);
+        });
+        return !jaDeu;
+      }).toList();
+      // AVPE só conta quando o colaborador também respondeu a pesquisa dele.
+      if (prontos.any((a) => a['tipo'] == 'periodo_experiencia')) {
+        final pesq = await _client
+            .from('pesquisas')
+            .select('id')
+            .eq('tipo', 'periodo_experiencia')
+            .order('criado_em', ascending: false)
+            .limit(1)
+            .maybeSingle();
+        var respondentes = <int>{};
+        if (pesq != null) {
+          final part = await _client
+              .from('pesquisa_participacoes')
+              .select('colaborador_alvo_id')
+              .eq('pesquisa_id', pesq['id'] as int)
+              .inFilter('colaborador_alvo_id', colaboradorIds);
+          respondentes = {
+            for (final r in (part as List))
+              if (r['colaborador_alvo_id'] != null)
+                (r['colaborador_alvo_id'] as num).toInt()
+          };
+        }
+        prontos.removeWhere((a) =>
+            a['tipo'] == 'periodo_experiencia' &&
+            !respondentes.contains((a['colaborador_id'] as num).toInt()));
+      }
+      if (prontos.isEmpty) return [];
+
+      final cicloIds = {
+        for (final a in prontos)
+          if (a['ciclo_id'] != null) a['ciclo_id']
+      }.toList();
+      final nomes = <dynamic, String>{};
+      if (cicloIds.isNotEmpty) {
+        final cs = await _client
+            .from('avaliacao_ciclos')
+            .select('id, nome')
+            .inFilter('id', cicloIds);
+        for (final c in (cs as List)) {
+          nomes[c['id']] = (c['nome'] as String?) ?? '';
+        }
+      }
+      prontos.sort((a, b) => quando(b).compareTo(quando(a)));
+      return [
+        for (final a in prontos)
+          {
+            'colaborador_id': (a['colaborador_id'] as num).toInt(),
+            'tipo': a['tipo'],
+            'ciclo_nome': nomes[a['ciclo_id']] ?? '',
+            'concluida_em': quando(a).toIso8601String(),
+          }
+      ];
+    } catch (_) {
+      return []; // sugestão é só um atalho: se falhar, a busca normal continua
+    }
+  }
+
+  /// Gent✦IA (Haiku) no feedback — Edge Function `gentia-feedback`. Base: AVD/AVPE
+  /// (visão do colaborador + do gestor), elogios e catálogo de PDI. `foco`: 'avd' | 'avpe'
+  /// (null = a mais recente). Devolve `{ok, ...}` ou `{ok:false, mensagem}`.
+  Future<Map<String, dynamic>> gentiaFeedbackResumo(int colaboradorId,
+          {String? foco}) =>
+      _gentiaFeedback({
+        'modo': 'resumo',
+        'colaboradorId': colaboradorId,
+        'foco': foco,
+      });
+
+  /// Responde as perguntas de um modelo de feedback (ex.: Pós-AVD). `respostas` vem
+  /// na ordem das perguntas; texto vazio = a IA não tinha base (ex.: datas).
+  Future<Map<String, dynamic>> gentiaFeedbackPreencher({
+    required int colaboradorId,
+    required int modeloId,
+    String? foco,
+  }) =>
+      _gentiaFeedback({
+        'modo': 'preencher',
+        'colaboradorId': colaboradorId,
+        'modeloId': modeloId,
+        'foco': foco,
+      });
+
+  /// Completa/melhora o feedback livre que o gestor começou a digitar.
+  /// `intensidade`: 'elaborar' (padrão) | 'ajustar'.
+  Future<Map<String, dynamic>> gentiaFeedbackMelhorar({
+    required int colaboradorId,
+    required String texto,
+    String intensidade = 'elaborar',
+    String? instrucao,
+    String? contexto,
+    String? foco,
+  }) =>
+      _gentiaFeedback({
+        'modo': 'melhorar',
+        'colaboradorId': colaboradorId,
+        'texto': texto,
+        'intensidade': intensidade,
+        'instrucao': instrucao,
+        'contexto': contexto,
+        'foco': foco,
+      });
+
+  Future<Map<String, dynamic>> _gentiaFeedback(Map<String, dynamic> body) async {
+    const falha = {
+      'ok': false,
+      'mensagem': 'A Gent✦IA não conseguiu responder agora. Tente de novo.',
+    };
+    try {
+      final res = await _client.functions.invoke('gentia-feedback', body: body);
+      final d = res.data;
+      return d is Map ? Map<String, dynamic>.from(d) : falha;
+    } on FunctionException catch (e) {
+      final d = e.details;
+      return d is Map ? Map<String, dynamic>.from(d) : falha;
+    } catch (_) {
+      return falha;
+    }
+  }
+
   Future<bool> responderPesquisa({
     required int pesquisaId,
     required bool anonima,
     required Map<int, dynamic> respostas,
     Map<int, String>? motivosNao,
+    Map<int, Map<String, String>>? motivosLinhas,
+    Map<int, String>? justificativas,
   }) async {
     final meuId = colaboradorAtual?.id;
     try {
+      // Pesquisa anônima que guarda o setor (sem guardar quem respondeu).
+      String? setorSalvo;
+      final setorColab = colaboradorAtual?.setor;
+      if (anonima && (setorColab ?? '').trim().isNotEmpty) {
+        final cfg = await _client
+            .from('pesquisas')
+            .select('anonima_salvar_setor')
+            .eq('id', pesquisaId)
+            .maybeSingle();
+        if (cfg?['anonima_salvar_setor'] == true) {
+          setorSalvo = setorColab!.trim();
+        }
+      }
       final envioId = await _resolverEnvioIdPesquisa(pesquisaId);
       final alvoId = meuId == null
           ? null
@@ -4728,6 +5114,7 @@ class ApiService {
             'colaborador_id': anonima ? null : meuId,
             'colaborador_alvo_id': alvoId,
             'envio_id': envioId,
+            if (setorSalvo != null) 'setor': setorSalvo,
           })
           .select('id')
           .single();
@@ -4757,6 +5144,18 @@ class ApiService {
         if (e.value == false && motivo != null && motivo.trim().isNotEmpty) {
           mapa['valor_texto'] = motivo.trim();
         }
+        // Matriz: motivo de cada linha (só as preenchidas).
+        final porLinha = motivosLinhas?[e.key];
+        if (porLinha != null) {
+          final limpo = {
+            for (final m in porLinha.entries)
+              if (m.value.trim().isNotEmpty) m.key: m.value.trim()
+          };
+          if (limpo.isNotEmpty) mapa['valor_motivos'] = limpo;
+        }
+        // Justificativa da resposta (qualquer tipo de pergunta).
+        final just = justificativas?[e.key];
+        if (just != null && just.trim().isNotEmpty) mapa['justificativa'] = just.trim();
         return mapa;
       }).toList();
 
@@ -5782,6 +6181,7 @@ class ApiService {
           destinatario: 'todos',
           criadoEm: _parseComunicadoTs(c['criado_em'] as String),
           enqueteId: (c['enquete_id'] as num?)?.toInt(),
+          permiteComentarios: c['permite_comentarios'] == true,
         );
       }).toList();
 
@@ -5916,7 +6316,7 @@ class ApiService {
       if (lista.isEmpty) return;
       final res = await _client
           .from(tabela)
-          .select('$coluna, colaborador_id, tipo, colaboradores(nome, foto_url)')
+          .select('$coluna, colaborador_id, tipo, colaboradores(nome, foto_url, setor)')
           .inFilter(coluna, lista);
       final porId = {for (final id in lista) id: <Map<String, dynamic>>[]};
       for (final r in res as List) {
@@ -5932,13 +6332,123 @@ class ApiService {
     ]);
   }
 
+  // ── Comentários no feed ──────────────────────────────────────────────────
+  // Regras (chave geral, comunicados, posts a partir de uma data, suspensão de
+  // quem foi punido) ficam no servidor; aqui só lemos a config para esconder o
+  // botão quando não há comentário liberado.
+  Map<String, dynamic>? _cfgComentarios;
+  DateTime? _cfgComentariosEm;
+
+  Future<Map<String, dynamic>> comentariosConfig({bool forcar = false}) async {
+    final em = _cfgComentariosEm;
+    if (!forcar &&
+        _cfgComentarios != null &&
+        em != null &&
+        DateTime.now().difference(em) < const Duration(seconds: 45)) {
+      return _cfgComentarios!;
+    }
+    try {
+      final r = await _client
+          .from('comentarios_config')
+          .select()
+          .eq('id', 1)
+          .maybeSingle();
+      _cfgComentarios = r ?? {'ligado': false};
+    } catch (_) {
+      _cfgComentarios = {'ligado': false};
+    }
+    _cfgComentariosEm = DateTime.now();
+    return _cfgComentarios!;
+  }
+
+  /// Este post/comunicado aceita comentário agora? ([postId] negativo =
+  /// comunicado, como nas reações.)
+  bool comentariosLiberadosPara(
+      Map<String, dynamic> cfg, int postId, DateTime criadoEm,
+      {bool permiteComunicado = false}) {
+    if (cfg['ligado'] != true) return false;
+    if (postId < 0) return permiteComunicado;
+    if (cfg['posts_ativo'] != true) return false;
+    final desde = DateTime.tryParse(cfg['posts_a_partir_de'] as String? ?? '');
+    return desde != null && !criadoEm.isBefore(desde);
+  }
+
+  Future<List<Map<String, dynamic>>> listarComentarios(int postId) async {
+    final res = await _client
+        .from('feed_comentarios')
+        .select(
+            'id, parent_id, autor_id, conteudo, criado_em, colaboradores(nome, foto_url, setor)')
+        .eq('post_id', postId)
+        .order('criado_em', ascending: true)
+        .limit(500);
+    return List<Map<String, dynamic>>.from(res as List);
+  }
+
+  Future<int> contarComentarios(int postId) async {
+    try {
+      final res = await _client
+          .from('feed_comentarios')
+          .select('id')
+          .eq('post_id', postId)
+          .limit(1000);
+      return (res as List).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Grava o comentário. As regras são verificadas no servidor; se barrar
+  /// (desativado, suspenso...), a mensagem do servidor é devolvida como erro.
+  Future<void> comentarPost({
+    required int postId,
+    required String texto,
+    int? parentId,
+  }) async {
+    try {
+      await _client.from('feed_comentarios').insert({
+        'post_id': postId,
+        'autor_id': colaboradorAtual?.id,
+        'conteudo': texto.trim(),
+        if (parentId != null) 'parent_id': parentId,
+      });
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// A pessoa já aceitou a versão [versao] das regras de comentário?
+  Future<bool> aceitouRegrasComentario(int versao) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return false;
+    try {
+      final r = await _client
+          .from('comentarios_aceites')
+          .select('id')
+          .eq('colaborador_id', meuId)
+          .eq('versao', versao)
+          .maybeSingle();
+      return r != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Registra o aceite (o servidor grava o texto vigente e a data).
+  Future<void> aceitarRegrasComentario() async {
+    await _client.rpc('app_comentarios_aceitar_regras');
+  }
+
+  Future<void> apagarComentario(int id) async {
+    await _client.from('feed_comentarios').delete().eq('id', id);
+  }
+
   Future<List<Map<String, dynamic>>> buscarReacoesPost(int postId) async {
     final emCache = _cacheReacoes[postId];
     if (emCache != null) return List<Map<String, dynamic>>.from(emCache);
     final ehComunicado = postId < 0;
     final res = await _client
         .from(ehComunicado ? 'comunicado_reacoes' : 'feed_post_reacoes')
-        .select('colaborador_id, tipo, colaboradores(nome, foto_url)')
+        .select('colaborador_id, tipo, colaboradores(nome, foto_url, setor)')
         .eq(ehComunicado ? 'comunicado_id' : 'post_id', ehComunicado ? -postId : postId);
     return List<Map<String, dynamic>>.from(res as List);
   }

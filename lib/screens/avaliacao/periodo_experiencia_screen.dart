@@ -61,6 +61,7 @@ class _PeriodoExperienciaScreenState extends State<PeriodoExperienciaScreen> {
           titulo: pesquisa['titulo'] as String? ?? 'Período de Experiência',
           anonima: pesquisa['anonima'] as bool? ?? false,
           pedirOptIn: pesquisa['pedir_opt_in'] as bool? ?? false,
+          imagemUrl: pesquisa['imagem_url'] as String?,
         ),
       ));
     } catch (e) {

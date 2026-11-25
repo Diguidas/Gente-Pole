@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -131,7 +132,7 @@ class NotificationService {
     final initial = await _fcm
         .getInitialMessage()
         .timeout(const Duration(seconds: 5), onTimeout: () => null);
-    if (initial != null) _navigate(initial.data);
+    if (initial != null) unawaited(_navegarQuandoPronto(initial.data));
     trace.add('4 mensagem inicial ok');
 
   }
@@ -196,6 +197,19 @@ class NotificationService {
       // workItemId na hora de abrir o app.
       payload: jsonEncode(message.data),
     );
+  }
+
+  /// App aberto pelo toque na push (estava fechado): o init() roda antes do
+  /// runApp, então o Navigator ainda não existe e o push da tela era
+  /// descartado — caía só no feed. Espera o app montar e a tela inicial
+  /// assentar antes de navegar.
+  static Future<void> _navegarQuandoPronto(Map<String, dynamic>? data) async {
+    for (var i = 0; i < 40; i++) {
+      if (AppNavigator.navigatorKey.currentState != null) break;
+      await Future.delayed(const Duration(milliseconds: 250));
+    }
+    await Future.delayed(const Duration(milliseconds: 800));
+    _navigate(data);
   }
 
   static Map<String, dynamic>? _decodePayload(String? payload) {

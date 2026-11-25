@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/app_theme.dart';
 import '../../models/massoterapia_model.dart';
 import '../../services/api_service.dart';
+import '../../widgets/meus_agendamentos.dart';
 
 class MassoterapiaScreen extends StatefulWidget {
   const MassoterapiaScreen({super.key});
@@ -52,10 +53,27 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
     }
   }
 
+  // Aba "Meus agendamentos" e assinaturas que esperam por mim.
+  int _aba = 0;
+  int _pendentesAssinatura = 0;
+
+  Future<void> _carregarPendentes() async {
+    final p = (await _api.listarAssinaturasPendentes())
+        .where((e) => e['tipo'] == 'massoterapia')
+        .length;
+    if (!mounted) return;
+    setState(() {
+      // Primeira vez com pendência: já abre em Meus agendamentos.
+      if (p > 0 && _pendentesAssinatura == 0 && _aba == 0) _aba = 1;
+      _pendentesAssinatura = p;
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     _carregar();
+    _carregarPendentes();
   }
 
   Future<void> _carregar() async {
@@ -581,6 +599,11 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
               ],
             ),
           ),
+          AbasAgendamento(
+            aba: _aba,
+            pendentes: _pendentesAssinatura,
+            onChanged: (v) => setState(() => _aba = v),
+          ),
           Expanded(
             child: Container(
               width: double.infinity,
@@ -591,7 +614,10 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                   top: Radius.circular(28),
                 ),
               ),
-              child: _loading
+              child: _aba == 1
+                  ? MeusAgendamentosView(
+                      tipo: 'massoterapia', onMudou: _carregarPendentes)
+                  : _loading
                   ? _buildLoading()
                   : _erro != null
                   ? _buildErro()
@@ -781,18 +807,13 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
 
   Widget _buildMeuAgendamentoBanner() {
     final a = _meuAgendamento!;
-    final jaFoi = a.status == 'VEIO';
-    final naoVeio = a.status == 'NAO_VEIO';
-
+    // O colaborador não vê se foi marcado como "veio" ou "faltou": o banner
+    // é sempre o mesmo, qualquer que seja o status.
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: jaFoi
-              ? [Colors.green.shade500, Colors.green.shade700]
-              : naoVeio
-              ? [Colors.red.shade400, Colors.red.shade700]
-              : [AppColors.laranja, AppColors.magenta],
+          colors: [AppColors.laranja, AppColors.magenta],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -808,11 +829,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
               borderRadius: BorderRadius.circular(14),
             ),
             child: Icon(
-              jaFoi
-                  ? Icons.check_circle_rounded
-                  : naoVeio
-                  ? Icons.cancel_rounded
-                  : Icons.event_available_rounded,
+              Icons.event_available_rounded,
               color: Colors.white,
               size: 26,
             ),
@@ -823,11 +840,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  jaFoi
-                      ? 'Presença confirmada!'
-                      : naoVeio
-                      ? 'Você não compareceu'
-                      : 'Você está agendado!',
+                  'Você está agendado!',
                   style: GoogleFonts.poppins(
                     color: Colors.white,
                     fontWeight: FontWeight.w700,
@@ -1513,50 +1526,6 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (a.status == 'VEIO') ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.green.shade50,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: Colors.green.shade200),
-                            ),
-                            child: Text(
-                              'atendido',
-                              style: GoogleFonts.poppins(
-                                fontSize: 10,
-                                color: Colors.green.shade700,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                        if (a.status == 'NAO_VEIO') ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.red.shade50,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: Colors.red.shade200),
-                            ),
-                            child: Text(
-                              'faltou',
-                              style: GoogleFonts.poppins(
-                                fontSize: 10,
-                                color: Colors.red.shade700,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ],

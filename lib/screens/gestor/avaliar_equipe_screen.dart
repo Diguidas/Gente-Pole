@@ -5,6 +5,7 @@ import '../../core/rascunho_notas.dart';
 import '../../services/api_service.dart';
 import '../../widgets/matriz_9box_equipe_card.dart';
 import '../../widgets/seletor_nota_widget.dart';
+import '../../widgets/gentia_botao.dart';
 import 'avaliacao_template_picker_dialog.dart';
 
 const _dimensoes = {'desempenho': 'Desempenho', 'potencial': 'Potencial'};
@@ -637,6 +638,27 @@ class _AvaliarEquipeScreenState extends State<AvaliarEquipeScreen> {
                             controller: comentarioCtrls[pid],
                             maxLines: 2,
                             decoration: const InputDecoration(hintText: 'Comentário (obrigatório)'),
+                          ),
+                          const SizedBox(height: 6),
+                          GentIaBotao(
+                            pergunta: p['pergunta'] as String? ?? '',
+                            dimensao: _dimensoes[dimensao] ?? dimensao,
+                            cargo: funcao,
+                            nota: notas[pid],
+                            legendaNota: () {
+                              final n = notas[pid];
+                              final v = n == null
+                                  ? null
+                                  : p['legenda_nota_$n'] as String?;
+                              return (v == null || v.trim().isEmpty)
+                                  ? null
+                                  : v.trim();
+                            }(),
+                            controller: comentarioCtrls[pid]!,
+                            onMudou: () {
+                              rascunho.agendar();
+                              setStateDialog(() {});
+                            },
                           ),
                         ],
                       ),

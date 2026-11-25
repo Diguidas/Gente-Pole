@@ -33,6 +33,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/gestures.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'comentarios_sheet.dart';
+import '../../widgets/assinatura_pendente_card.dart';
 
 const _douradoResposta = Color(0xFFB8860B);
 
@@ -394,6 +396,12 @@ class _FeedScreenState extends State<FeedScreen> {
     const labels = ['Péssimo', 'Ruim', 'Ok', 'Bem', 'Ótimo(a)'];
     final label = labels[nivel - 1];
 
+    // Ruim/péssimo: anotação obrigatória que vai só para o RH.
+    if (nivel <= 2) {
+      await _registrarHumorNegativo(nivel, label);
+      return;
+    }
+
     // Passo 1: grava só a carinha, na hora.
     final ok = await _api.registrarHumor(nivel: nivel);
     if (!mounted) return;
@@ -494,6 +502,121 @@ class _FeedScreenState extends State<FeedScreen> {
       await _api.adicionarAnotacaoHumor(motivo: motivo);
     }
     _carregarFeed(reiniciar: true);
+    await _mostrarBannerHumor(nivel);
+  }
+
+  /// Humor ruim/péssimo (mesmo fluxo do web): a pessoa precisa escrever o
+  /// motivo (mín. 20 caracteres). O texto vai só para o RH — não vai para o
+  /// feed nem para o endomkt — e o humor conta normalmente no termômetro.
+  Future<void> _registrarHumorNegativo(int nivel, String label) async {
+    final ctrl = TextEditingController();
+    final minimo = ApiService.minAnotacaoHumorNegativo;
+    final enviar = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text('Você está: $label', style: AppTextStyles.tituloMedio),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Conte o que está acontecendo. Só o RH lê este texto — ele não '
+                'aparece no feed.',
+                style: AppTextStyles.corpoCinza,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                maxLines: 4,
+                maxLength: 500,
+                autofocus: true,
+                onChanged: (_) => setD(() {}),
+                style: AppTextStyles.corpoNormal,
+                decoration: InputDecoration(
+                  hintText: 'Escreva pelo menos $minimo caracteres',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  contentPadding: const EdgeInsets.all(12),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text('Cancelar', style: AppTextStyles.corpoCinza),
+            ),
+            ElevatedButton(
+              onPressed: ctrl.text.trim().length >= minimo
+                  ? () => Navigator.pop(ctx, true)
+                  : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.magenta,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+              child: Text('Registrar', style: AppTextStyles.botaoPrimario),
+            ),
+          ],
+        ),
+      ),
+    );
+    final texto = ctrl.text.trim();
+    ctrl.dispose();
+    if (enviar != true || !mounted) return;
+
+    final ok = await _api.registrarHumorNegativo(nivel: nivel, anotacao: texto);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Erro ao registrar humor.'),
+        backgroundColor: AppColors.erro,
+      ));
+      return;
+    }
+    setState(() => _humorHoje = {'nivel': nivel});
+    _carregarHumor();
+
+    // Post do feed só com o nível (sem o texto da pessoa).
+    final colab = _api.colaboradorAtual;
+    final nome = colab == null ? 'Alguém' : nomeCurto(colab.nome, colab.apelido);
+    await _api.criarPost(
+      conteudo: '*$nome* está se sentindo ${label.toLowerCase()}',
+      destinatario: 'todos',
+      tipo: 'humor',
+      temTextoLivre: false,
+    );
+    _carregarFeed(reiniciar: true);
+
+    // Pop-up de ajuda cadastrado pelo RH (se houver), como no web.
+    final ajuda = await _api.buscarAjudaHumorParaColab();
+    if (!mounted) return;
+    if (ajuda != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: (ajuda['titulo'] ?? '').toString().trim().isEmpty
+              ? null
+              : Text(ajuda['titulo'].toString(),
+                  style: AppTextStyles.tituloMedio),
+          content: Text(ajuda['mensagem'].toString(),
+              style: AppTextStyles.corpoNormal),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Entendi'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+    }
     await _mostrarBannerHumor(nivel);
   }
 
@@ -1285,6 +1408,8 @@ class _FeedScreenState extends State<FeedScreen> {
         _buildPesquisaExperienciaCard(),
       for (final a in _avaliacoesPendentes) _buildAvaliacaoPendenteCard(a),
       if (_pesquisasPendentes.isNotEmpty) _buildPesquisasPendentesCard(),
+      // Atendimento registrado pela profissional, esperando minha assinatura.
+      const AssinaturaPendenteCard(),
       for (final a in _agendamentosSaude) _buildAgendamentoSaudeCard(a),
       if (_exameAgendado != null) _buildExameCard(_exameAgendado!),
       // "Prepare-se para o almoço" (se a Nutrição ligou e estiver no horário).
@@ -1744,6 +1869,7 @@ class _FeedScreenState extends State<FeedScreen> {
               titulo: p['titulo'] as String? ?? 'Período de Experiência',
               anonima: p['anonima'] as bool? ?? false,
               pedirOptIn: p['pedir_opt_in'] as bool? ?? false,
+              imagemUrl: p['imagem_url'] as String?,
             ),
           ),
         );
@@ -3708,6 +3834,12 @@ class _PostCard extends StatelessWidget {
               key: ValueKey('reacoes_${post.id}'),
               postId: post.id,
               meuId: meuId,
+              ladoDireito: ComentariosLinha(
+                key: ValueKey('coment_${post.id}'),
+                postId: post.id,
+                criadoEm: post.criadoEm,
+                permiteComunicado: post.permiteComentarios,
+              ),
             ),
         ],
       ),
@@ -4007,7 +4139,13 @@ class _PostCard extends StatelessWidget {
 class _ReacoesBar extends StatefulWidget {
   final int postId;
   final int? meuId;
-  const _ReacoesBar({super.key, required this.postId, required this.meuId});
+  /// Botão ao lado do "Curtir" (comentários).
+  final Widget? ladoDireito;
+  const _ReacoesBar(
+      {super.key,
+      required this.postId,
+      required this.meuId,
+      this.ladoDireito});
 
   @override
   State<_ReacoesBar> createState() => _ReacoesBarState();
@@ -4172,6 +4310,7 @@ class _ReacoesBarState extends State<_ReacoesBar> {
               ),
             ),
           ),
+        Row(children: [
         TapRegion(
           groupId: widget.postId,
           child: Padding(
@@ -4179,7 +4318,6 @@ class _ReacoesBarState extends State<_ReacoesBar> {
             child: GestureDetector(
               onTap: _alternarOverlay,
               child: Container(
-                width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.start,
@@ -4212,6 +4350,8 @@ class _ReacoesBarState extends State<_ReacoesBar> {
             ),
           ),
         ),
+        if (widget.ladoDireito != null) widget.ladoDireito!,
+        ]),
       ],
     );
   }

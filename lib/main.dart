@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:gentepole/core/app_theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/app_navigator.dart';
@@ -16,6 +17,11 @@ import 'services/version_check_service.dart';
 void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
+    // iPhone: o app é só em pé. O Info.plist aceita horizontal apenas para a tela de
+    // assinatura, que gira sozinha (ver widgets/assinatura_pad.dart).
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    }
     configurarCapturaGlobalDeErros();
 
     await Supabase.initialize(

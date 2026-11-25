@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../core/app_theme.dart';
 import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
+import '../../widgets/gentia_resumo_feedback.dart';
 
 /// Tela "Dar Feedback" do módulo Gestão de Equipe — feedback estruturado e avaliado
 /// por estrelas que o gestor dá a um colaborador da equipe. Diferente da
@@ -38,6 +39,12 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
 
   bool _carregando = true;
   bool _enviando = false;
+
+  // Equipe que já está pronta para feedback (AVD/AVPE concluída, ainda sem feedback).
+  List<Map<String, dynamic>> _prontos = [];
+
+  // 'avd' | 'avpe' quando o colaborador veio de um chip "Prontos para feedback".
+  String? _foco;
 
   List<Map<String, dynamic>> _todosColaboradores = [];
   List<Map<String, dynamic>> _filtrados = [];
@@ -116,6 +123,80 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
       _gruposItensEmpresa = resultados[3] as List<Map<String, dynamic>>;
       _carregando = false;
     });
+    _carregarProntos();
+  }
+
+  Future<void> _carregarProntos() async {
+    final autorId = _api.colaboradorAtual?.id;
+    if (autorId == null) return;
+    final ids = [
+      for (final c in _todosColaboradores)
+        if (c['id'] is int) c['id'] as int
+    ];
+    final r = await _api.listarProntosParaFeedback(
+        colaboradorIds: ids, autorId: autorId);
+    if (!mounted) return;
+    setState(() => _prontos = r);
+  }
+
+  /// "Prontos para feedback": atalhos para quem já fechou AVD/AVPE.
+  Widget _sugestoesProntos() {
+    final lista = [
+      for (final p in _prontos)
+        if (_todosColaboradores.any((c) => c['id'] == p['colaborador_id'])) p
+    ];
+    if (lista.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Prontos para feedback',
+              style: AppTextStyles.corpoMedio.copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 2),
+          Text('Quem da sua equipe já fechou a AVD ou a AVPE e ainda não recebeu feedback depois dela.',
+              style: AppTextStyles.corpoMenor),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final p in lista.take(12))
+                Builder(builder: (_) {
+                  final colab = _todosColaboradores
+                      .firstWhere((c) => c['id'] == p['colaborador_id']);
+                  final rotulo =
+                      p['tipo'] == 'periodo_experiencia' ? 'AVPE' : 'AVD';
+                  final selecionado =
+                      _colaboradorSelecionado?['id'] == colab['id'];
+                  return ActionChip(
+                    avatar: Icon(
+                        selecionado
+                            ? Icons.check_circle_rounded
+                            : Icons.person_add_alt_1_rounded,
+                        size: 16,
+                        color: AppColors.magenta),
+                    label: Text('${colab['nome']} · $rotulo',
+                        style: AppTextStyles.corpoMenor),
+                    backgroundColor: selecionado
+                        ? AppColors.magentaOp15
+                        : Colors.white,
+                    side: BorderSide(
+                        color: selecionado
+                            ? AppColors.magenta
+                            : const Color(0xFFE2E8F0)),
+                    onPressed: () => setState(() {
+                      _colaboradorSelecionado = colab;
+                      _foco = rotulo == 'AVPE' ? 'avpe' : 'avd';
+                      _buscaCtrl.clear();
+                    }),
+                  );
+                }),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   List<Map<String, dynamic>> _itensDoGrupo(int grupoId) =>
@@ -375,6 +456,19 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
                                   ),
                                 const SizedBox(height: 14),
 
+                                // Gent✦IA: resumo da AVD + elogios; o gestor escolhe o que entra.
+                                if (_perguntasModelo.isNotEmpty)
+                                  GentIaPreencherModelo(
+                                    colaboradorId:
+                                        _colaboradorSelecionado?['id'] as int?,
+                                    modeloId: _modeloSelecionadoId,
+                                    foco: _foco,
+                                    controllers: _respostasPerguntas,
+                                    titulos: [for (final p in _perguntasModelo) '${p['titulo'] ?? ''}'],
+                                    onMudou: () => setState(() {}),
+                                  ),
+                                const SizedBox(height: 14),
+
                                 if (_perguntasModelo.isNotEmpty) ...[
                                   if ((_tituloFeedbackModelo ?? '').isNotEmpty) ...[
                                     Text(_tituloFeedbackModelo!,
@@ -429,7 +523,7 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
                                         ],
                                       ),
                                     ),
-                                ] else
+                                ] else ...[
                                 TextField(
                                   controller: _textoCtrl,
                                   maxLines: 5,
@@ -451,6 +545,15 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
                                   ),
                                   onChanged: (_) => setState(() {}),
                                 ),
+                                const SizedBox(height: 8),
+                                GentIaMelhorarFeedback(
+                                  colaboradorId:
+                                      _colaboradorSelecionado?['id'] as int?,
+                                  foco: _foco,
+                                  controller: _textoCtrl,
+                                  onMudou: () => setState(() {}),
+                                ),
+                                ],
                                 const SizedBox(height: 14),
 
                                 _switchCard(
@@ -547,6 +650,7 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        _sugestoesProntos(),
         TextField(
           controller: _buscaCtrl,
           style: AppTextStyles.corpoNormal,
@@ -613,6 +717,7 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
                         onTap: () {
                           setState(() {
                             _colaboradorSelecionado = c;
+                            _foco = null;
                             _buscaCtrl.clear();
                           });
                         },
