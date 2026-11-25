@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../core/app_theme.dart';
 import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
+import 'package:image_picker/image_picker.dart';
 import '../login_screen.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -180,79 +181,131 @@ class _AdminMassoterapiaScreenState extends State<AdminMassoterapiaScreen> {
     }
   }
 
-  // ── Fluxo de substituição: pede a matrícula de quem foi de fato ──────────────
-  Future<void> _abrirSubstituicao(Map<String, dynamic> ag) async {
-    final matriculaCtrl = TextEditingController();
-    final matricula = await showDialog<String>(
+  // ── Como o colaborador vai assinar? ─────────────────────────────────────────
+  Future<void> _escolherModo(Map<String, dynamic> ag,
+      {ColaboradorModel? substituto}) async {
+    final modo = await showModalBottomSheet<String>(
       context: context,
-      builder: (_) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Substituição'),
-        content: TextField(
-          controller: matriculaCtrl,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Matrícula de quem foi',
-            border: OutlineInputBorder(),
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Como o colaborador vai assinar?',
+                  style:
+                      TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(substituto?.nome ?? '${ag['nome']}',
+                  style: const TextStyle(
+                      fontSize: 12.5, color: AppColors.cinzaTexto)),
+              const SizedBox(height: 14),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: Color(0xFFE2E8F0))),
+                leading: const Icon(Icons.draw_outlined,
+                    color: AppColors.magenta),
+                title: const Text('Assinar agora, neste celular'),
+                subtitle: const Text('O colaborador assina aqui, na sua tela.'),
+                onTap: () => Navigator.pop(ctx, 'aqui'),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: Color(0xFFE2E8F0))),
+                leading: const Icon(Icons.phone_iphone_rounded,
+                    color: AppColors.sucesso),
+                title: const Text('Pedir a assinatura no app dele'),
+                subtitle: const Text(
+                    'Ele recebe um aviso e assina no celular dele. O atendimento só conclui depois disso.'),
+                onTap: () => Navigator.pop(ctx, 'app'),
+              ),
+            ],
           ),
-          onSubmitted: (v) => Navigator.pop(context, v.trim()),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.magenta),
-            onPressed: () => Navigator.pop(context, matriculaCtrl.text.trim()),
-            child: const Text('Buscar'),
-          ),
-        ],
       ),
     );
-    if (matricula == null || matricula.isEmpty || !mounted) return;
-
-    final empresaAtual = ApiService().colaboradorAtual?.empresa;
-    if (empresaAtual == null) return;
-    final colaborador = await ApiService()
-        .buscarColaboradorPorMatricula(matricula, empresaAtual);
-    if (!mounted) return;
-    if (colaborador == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Colaborador não encontrado para essa matrícula.'),
-          backgroundColor: AppColors.erro,
-        ),
-      );
+    if (modo == null || !mounted) return;
+    if (modo == 'aqui') {
+      await _abrirAssinatura(ag, substituto: substituto);
       return;
     }
+    setState(() => _loading = true);
+    try {
+      await ApiService().pedirAssinaturaAtendimento(
+        tipo: 'massoterapia',
+        id: ag['id'] as int,
+        substitutoId: substituto?.id,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Pedido enviado. O colaborador foi avisado.'),
+          backgroundColor: AppColors.sucesso,
+        ));
+      }
+      await _carregar();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: AppColors.erro,
+        ));
+      }
+    }
+  }
 
-    final confirmar = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Confirmar substituição'),
-        content: Text(
-          '${colaborador.nome}\n${colaborador.setor ?? '—'}\n\n'
-          'Vai assinar no lugar de ${ag['nome']}?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.sucesso),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Confirmar e assinar'),
-          ),
-        ],
-      ),
+  Future<void> _desfazerPedido(Map<String, dynamic> ag) async {
+    try {
+      await ApiService()
+          .cancelarPedidoAssinatura(tipo: 'massoterapia', id: ag['id'] as int);
+      await _carregar();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e.toString().replaceFirst('Exception: ', '')),
+        backgroundColor: AppColors.erro,
+      ));
+    }
+  }
+
+  // ── Foto do atendimento (só a equipe vê) ────────────────────────────────────
+  Future<void> _tirarFoto(Map<String, dynamic> ag) async {
+    final picked = await ImagePicker().pickImage(
+      source: ImageSource.camera,
+      maxWidth: 1600,
+      imageQuality: 80,
     );
-    if (confirmar != true) return;
-
-    await _abrirAssinatura(ag, substituto: colaborador);
+    if (picked == null || !mounted) return;
+    setState(() => _loading = true);
+    try {
+      await ApiService().enviarFotoAtendimento(
+        tipo: 'massoterapia',
+        id: ag['id'] as int,
+        bytes: await picked.readAsBytes(),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Foto do atendimento registrada.'),
+          backgroundColor: AppColors.sucesso,
+        ));
+      }
+      await _carregar();
+    } catch (e) {
+      debugPrint('Erro ao enviar foto: $e');
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Não foi possível enviar a foto.'),
+          backgroundColor: AppColors.erro,
+        ));
+      }
+    }
   }
 
   // ── Contadores do dia ────────────────────────────────────────────────────────
@@ -377,10 +430,12 @@ class _AdminMassoterapiaScreenState extends State<AdminMassoterapiaScreen> {
                         separatorBuilder: (_, __) => const SizedBox(height: 10),
                         itemBuilder: (_, i) => _AgendamentoCard(
                           agendamento: _agendamentos[i],
-                          onVeio: () => _abrirAssinatura(_agendamentos[i]),
+                          onVeio: () => _escolherModo(_agendamentos[i]),
+                          onAssinarAqui: () => _abrirAssinatura(_agendamentos[i]),
+                          onDesfazerPedido: () => _desfazerPedido(_agendamentos[i]),
+                          onFoto: () => _tirarFoto(_agendamentos[i]),
                           onNaoVeio: () => _marcarNaoVeio(_agendamentos[i]),
-                          onSubstituicao: () =>
-                              _abrirSubstituicao(_agendamentos[i]),
+                          dia: _dataSelecionada,
                         ),
                       ),
           ),
@@ -500,14 +555,26 @@ class _AgendamentoCard extends StatelessWidget {
   final Map<String, dynamic> agendamento;
   final VoidCallback onVeio;
   final VoidCallback onNaoVeio;
-  final VoidCallback onSubstituicao;
+  final VoidCallback onAssinarAqui;
+  final VoidCallback onDesfazerPedido;
+  final VoidCallback onFoto;
+
+  /// Dia do atendimento (para só liberar "Veio/Não veio" depois da hora).
+  final DateTime dia;
 
   const _AgendamentoCard({
     required this.agendamento,
     required this.onVeio,
     required this.onNaoVeio,
-    required this.onSubstituicao,
+    required this.dia,
+    required this.onAssinarAqui,
+    required this.onDesfazerPedido,
+    required this.onFoto,
   });
+
+  bool get _aguardando => agendamento['aguardando_assinatura'] == true;
+  bool get _temFoto =>
+      ((agendamento['foto_atendimento_path'] as String?) ?? '').isNotEmpty;
 
   String get _horario =>
       (agendamento['horario'] as String).substring(0, 5);
@@ -533,6 +600,16 @@ class _AgendamentoCard extends StatelessWidget {
       agendamento['substituto_matricula'] as String?;
 
   bool get _pendente => _status == 'AGENDADO';
+
+  /// Só dá para marcar "Veio / Não veio" a partir do horário marcado
+  /// (hora de Brasília, como no resto do módulo).
+  bool get _horaChegou {
+    final p = _horario.split(':');
+    final inicio = DateTime.utc(dia.year, dia.month, dia.day,
+        int.tryParse(p[0]) ?? 0, int.tryParse(p.length > 1 ? p[1] : '0') ?? 0);
+    final agora = DateTime.now().toUtc().subtract(const Duration(hours: 3));
+    return !agora.isBefore(inicio);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -674,8 +751,94 @@ class _AgendamentoCard extends StatelessWidget {
               ]),
             ],
 
-            // ── Botões de ação (apenas se pendente) ────────────────────────
-            if (_pendente) ...[
+            // ── Foto do atendimento (só a equipe vê) ───────────────────────
+            if (_status != 'CANCELADO' && _status != 'NAO_VEIO') ...[
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: onFoto,
+                  icon: Icon(
+                      _temFoto
+                          ? Icons.photo_camera_back_rounded
+                          : Icons.photo_camera_outlined,
+                      size: 16,
+                      color: _temFoto ? AppColors.sucesso : AppColors.cinzaTexto),
+                  label: Text(
+                      _temFoto ? 'Foto registrada · trocar' : 'Foto do atendimento',
+                      style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: _temFoto
+                              ? AppColors.sucesso
+                              : AppColors.cinzaTexto)),
+                ),
+              ),
+            ],
+
+            // ── Aguardando assinatura do colaborador (pedido no app dele) ──
+            if (_aguardando) ...[
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF59E0B).withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Row(children: [
+                  Icon(Icons.hourglass_top_rounded,
+                      size: 15, color: Color(0xFFB45309)),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                        'Aguardando a assinatura do colaborador no app dele.',
+                        style: TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFFB45309),
+                            fontWeight: FontWeight.w600)),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: onDesfazerPedido,
+                    child: const Text('Desfazer pedido'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: onAssinarAqui,
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.sucesso),
+                    child: const Text('Assinar aqui',
+                        style: TextStyle(color: Colors.white)),
+                  ),
+                ),
+              ]),
+            ],
+
+            // ── Antes do horário: ainda não dá para marcar ─────────────────
+            if (_pendente && !_aguardando && !_horaChegou) ...[
+              const SizedBox(height: 12),
+              Row(children: [
+                const Icon(Icons.schedule_rounded,
+                    size: 15, color: AppColors.cinzaTexto),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                      'Disponível para marcar a partir das $_horario.',
+                      style: const TextStyle(
+                          fontSize: 12, color: AppColors.cinzaTexto)),
+                ),
+              ]),
+            ],
+
+            // ── Botões de ação (apenas se pendente e já na hora) ───────────
+            if (_pendente && !_aguardando && _horaChegou) ...[
               const SizedBox(height: 14),
               Row(
                 children: [
@@ -703,7 +866,7 @@ class _AgendamentoCard extends StatelessWidget {
                       onPressed: onVeio,
                       icon: const Icon(Icons.draw_outlined,
                           size: 16, color: Colors.white),
-                      label: const Text('Atendido — assinar',
+                      label: const Text('Atendido',
                           style: TextStyle(
                               fontSize: 13,
                               color: Colors.white,
@@ -717,26 +880,6 @@ class _AgendamentoCard extends StatelessWidget {
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: onSubstituicao,
-                  icon: const Icon(Icons.sync_alt_rounded,
-                      size: 16, color: AppColors.magenta),
-                  label: const Text('Substituição (foi outra pessoa)',
-                      style: TextStyle(
-                          fontSize: 13,
-                          color: AppColors.magenta,
-                          fontWeight: FontWeight.w600)),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: AppColors.magenta),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                  ),
-                ),
               ),
             ],
           ],

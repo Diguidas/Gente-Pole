@@ -56,12 +56,31 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
     _carregar(silencioso: cache != null);
   }
 
+  // Quando a lista foi atualizada pela última vez, e se algo mudou no detalhe
+  // (comentário, reabertura): sem mudança e com dados recentes, voltar do
+  // detalhe não recarrega tudo de novo.
+  DateTime? _carregadoEm;
+  bool _mudouNoDetalhe = false;
+  static const _validadeLista = Duration(minutes: 2);
+
+  bool get _listaVelha =>
+      _carregadoEm == null ||
+      DateTime.now().difference(_carregadoEm!) > _validadeLista;
+
   Future<void> _carregar({bool silencioso = false}) async {
-    if (!silencioso) setState(() => _loading = true);
+    // Com a lista já na tela, atualiza por baixo (sem o spinner de tela cheia).
+    final emSilencio = silencioso || _chamados.isNotEmpty;
+    if (!emSilencio) setState(() => _loading = true);
     final chamados = await _api.listarMeusChamadosTI();
     final ids = chamados.map((c) => c['azure_work_item_id'] as int).toList();
-    final status = await _api.buscarStatusChamadosAzure(ids);
-    final avaliados = await _api.listarChamadosTIAvaliados(ids);
+    // Status (Azure) e avaliações não dependem um do outro: juntos.
+    final r = await Future.wait<Object?>([
+      _api.buscarStatusChamadosAzure(ids),
+      _api.listarChamadosTIAvaliados(ids),
+    ]);
+    final status = r[0] as Map<String, dynamic>;
+    final avaliados = r[1] as Set<int>;
+    _carregadoEm = DateTime.now();
     final colabId = _api.colaboradorAtual?.id.toString();
     if (colabId != null) {
       _api.guardarChamadosTiCache(ChamadosTiSnapshot(
@@ -107,7 +126,8 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
       final info = _status[workItemId.toString()] as Map<String, dynamic>?;
       final estado = info?['state'] as String?;
       final coluna = info?['boardColumn'] as String?;
-      final concluido = estado == 'Closed' || _etapaLimpa(coluna ?? '') == 'Concluído';
+      final removido = (estado ?? '').toLowerCase() == 'removed';
+      final concluido = !removido && (estado == 'Closed' || _etapaLimpa(coluna ?? '') == 'Concluído');
       if (concluido && !_avaliados.contains(workItemId)) return c;
     }
     return null;
@@ -193,9 +213,16 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
     final nome = _api.colaboradorAtual?.nome ?? '';
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => ChamadoTiDetalheScreen(chamado: chamado, solicitanteNome: nome)),
+      MaterialPageRoute(
+          builder: (_) => ChamadoTiDetalheScreen(
+              chamado: chamado,
+              solicitanteNome: nome,
+              onMudou: () => _mudouNoDetalhe = true)),
     );
-    _carregar();
+    // Só recarrega se algo mudou no detalhe ou se a lista está velha.
+    final recarregar = _mudouNoDetalhe || _listaVelha;
+    _mudouNoDetalhe = false;
+    if (recarregar && mounted) _carregar(silencioso: true);
   }
 
   @override
@@ -248,12 +275,18 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
                       final tipoSolicitacao = (info?['tipoSolicitacao'] as String?) ?? (c['tipo_solicitacao'] as String?);
                       final departamento = (info?['departamento'] as String?) ?? (c['departamento'] as String?);
                       final nivelUrgencia = (info?['nivelUrgencia'] as String?) ?? (c['nivel_urgencia'] as String?);
-                      final concluido = estado == 'Closed' || _etapaLimpa(coluna ?? '') == 'Concluído';
-                      final etapaAtual = coluna != null ? _etapaLimpa(coluna) : (estado ?? 'Carregando...');
+                      // Card removido do board: fica vermelho e sem avaliação/andamento.
+                      final removido = (estado ?? '').toLowerCase() == 'removed';
+                      final concluido = !removido && (estado == 'Closed' || _etapaLimpa(coluna ?? '') == 'Concluído');
+                      final etapaAtual = removido
+                          ? 'Removido'
+                          : (coluna != null ? _etapaLimpa(coluna) : (estado ?? 'Carregando...'));
                       final indiceEtapa = _indiceEtapa(coluna, estado);
-                      final progresso = (indiceEtapa + 1) / _etapasBoard.length;
-                      final semRetorno = tiSemRetorno(info);
-                      final corEtapa = semRetorno ? const Color(0xFFD97706) : _corEtapa(indiceEtapa, concluido);
+                      final progresso = removido ? 1.0 : (indiceEtapa + 1) / _etapasBoard.length;
+                      final semRetorno = !removido && tiSemRetorno(info);
+                      final corEtapa = removido
+                          ? AppColors.erro
+                          : (semRetorno ? const Color(0xFFD97706) : _corEtapa(indiceEtapa, concluido));
                       final pedeAvaliacao = concluido && !_avaliados.contains(workItemId);
                       final temNovidade = c['notificacao_pendente'] as bool? ?? false;
 
@@ -261,10 +294,12 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
                         margin: const EdgeInsets.only(bottom: 16),
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                          border: Border.all(
+                              color: removido ? const Color(0xFFFCA5A5) : const Color(0xFFE2E8F0),
+                              width: removido ? 1.5 : 1),
                         ),
                         child: Material(
-                          color: Colors.white,
+                          color: removido ? const Color(0xFFFEF2F2) : Colors.white,
                           borderRadius: BorderRadius.circular(14),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(14),
@@ -311,7 +346,12 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
                                       children: [
                                         Row(
                                           children: [
-                                            Icon(concluido ? Icons.check_circle_rounded : Icons.autorenew_rounded, size: 15, color: corEtapa),
+                                            Icon(
+                                                removido
+                                                    ? Icons.cancel_rounded
+                                                    : (concluido ? Icons.check_circle_rounded : Icons.autorenew_rounded),
+                                                size: 15,
+                                                color: corEtapa),
                                             const SizedBox(width: 6),
                                             Expanded(
                                               child: Text(etapaAtual,

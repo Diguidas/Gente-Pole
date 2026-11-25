@@ -6,6 +6,9 @@ import 'package:gentepole/screens/fisioterapia/fisioterapia_screen.dart';
 import 'plantao_psicologico_screen.dart';
 import 'performance/performance_widgets.dart';
 
+/// Verde do programa Bem na Pole (cabeçalho, bordas e faixa dos cartões).
+const Color _verde = Color(0xFF059669);
+
 class BemNaPoleScreen extends StatelessWidget {
   final bool massoterapiaDisponivel;
   final bool nutricaoDisponivel;
@@ -22,10 +25,12 @@ class BemNaPoleScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return PerformanceScaffold(
+      cor: _verde,
       titulo: 'Bem na Pole',
       children: [
         if (massoterapiaDisponivel)
           PerformanceCard(
+            cor: _verde,
             icone: Icons.self_improvement_rounded,
             titulo: 'Massoterapia',
             descricao: 'Agende sua sessão de bem-estar',
@@ -33,24 +38,28 @@ class BemNaPoleScreen extends StatelessWidget {
           ),
         if (nutricaoDisponivel)
           PerformanceCard(
+            cor: _verde,
             icone: Icons.local_dining_outlined,
             titulo: 'Nutricionista',
             descricao: 'Agende uma consulta nutricional',
             onTap: () => _abrir(context, const NutricionistaScreen()),
           ),
         PerformanceCard(
+          cor: _verde,
           icone: Icons.accessibility_new_rounded,
           titulo: 'Fisioterapia',
           descricao: 'Acompanhe suas sessões e exercícios',
           onTap: () => _abrir(context, const FisioterapiaScreen()),
         ),
         PerformanceCard(
+          cor: _verde,
           icone: Icons.psychology_outlined,
           titulo: 'Plantão Psicológico',
           descricao: 'Apoio emocional e saúde mental',
           onTap: () => _abrir(context, const PlantaoPsicologicoScreen()),
         ),
         PerformanceCard(
+          cor: _verde,
           icone: Icons.favorite_outline_rounded,
           titulo: 'Conexões do Bem',
           descricao: 'Voluntariado e indicação de instituições',

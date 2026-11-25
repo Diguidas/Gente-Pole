@@ -31,6 +31,9 @@ class FeedPostModel {
   /// dentro do card do comunicado, e não como card solto.
   final int? enqueteId;
 
+  /// Comunicado com comentários liberados (`comunicados.permite_comentarios`).
+  final bool permiteComentarios;
+
   const FeedPostModel({
     required this.id,
     this.autorId,
@@ -47,6 +50,7 @@ class FeedPostModel {
     this.status = 'aprovado',
     this.motivoRejeicao,
     this.enqueteId,
+    this.permiteComentarios = false,
   });
 
   factory FeedPostModel.fromJson(Map<String, dynamic> json) {

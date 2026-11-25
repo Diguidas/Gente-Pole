@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/app_theme.dart';
 import '../../models/massoterapia_model.dart';
 import '../../services/api_service.dart';
+import '../../widgets/meus_agendamentos.dart';
 
 class MassoterapiaScreen extends StatefulWidget {
   const MassoterapiaScreen({super.key});
@@ -52,10 +53,27 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
     }
   }
 
+  // Aba "Meus agendamentos" e assinaturas que esperam por mim.
+  int _aba = 0;
+  int _pendentesAssinatura = 0;
+
+  Future<void> _carregarPendentes() async {
+    final p = (await _api.listarAssinaturasPendentes())
+        .where((e) => e['tipo'] == 'massoterapia')
+        .length;
+    if (!mounted) return;
+    setState(() {
+      // Primeira vez com pendência: já abre em Meus agendamentos.
+      if (p > 0 && _pendentesAssinatura == 0 && _aba == 0) _aba = 1;
+      _pendentesAssinatura = p;
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     _carregar();
+    _carregarPendentes();
   }
 
   Future<void> _carregar() async {
@@ -86,8 +104,12 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
       final vagasGrupo = <String, Map<String, dynamic>>{
         for (var i = 0; i < futurosDias.length; i++) futurosDias[i]: vagasLista[i],
       };
+      // Sem dias: informa quando as marcações abrem.
+      final proxAbertura =
+          dias.isEmpty ? await _api.proximaAberturaMassoterapia() : null;
       if (!mounted) return;
       setState(() {
+        _proximaAbertura = proxAbertura;
         _vagasGrupo = vagasGrupo;
         _diasDisponiveis = resultados[0] as List<String>;
         _agendamentos = resultados[1] as List<MassoterapiaAgendamentoModel>;
@@ -234,12 +256,81 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
   /// Bloqueio de 45 dias por 3 faltas consecutivas sem justificativa.
   bool get _estaBloqueado => _statusCiclo?['bloqueado'] == true;
 
+  /// Já usou o limite de agendamentos da janela exibida (1 por semana): a grade
+  /// fica desabilitada em vez de deixar escolher um horário e só então recusar.
+  bool get _limiteCicloAtingido => _statusCiclo?['limite_atingido'] == true;
+
   /// Se [data] ainda tem alguma vaga real pra agendar (considerando slots
   /// ocupados/passados e limite de setor) — usado pra pré-selecionar o
   /// primeiro dia com vaga de verdade, não só o primeiro dia do ciclo.
   bool _temVagaDisponivelEm(String data) => _vagasRestantesEm(data) > 0;
 
   // ── Ações ────────────────────────────────────────────────────────────────
+
+  /// Pop-up com as diretrizes de agendamento e cancelamento: só segue se a
+  /// pessoa confirmar que está ciente.
+  Future<bool> _confirmarCiencia() async {
+    Widget item(String t, {bool destaque = false}) => Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Icon(Icons.circle,
+                  size: 6,
+                  color: destaque ? Colors.red.shade700 : AppColors.laranja),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Text(t,
+                    style: GoogleFonts.poppins(
+                        fontSize: 13,
+                        height: 1.4,
+                        fontWeight: destaque ? FontWeight.w700 : FontWeight.w400,
+                        color: destaque ? Colors.red.shade700 : null))),
+          ]),
+        );
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text('Você está ciente das regras?',
+            style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 17)),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Programa Bem na Pole — agendamento e cancelamento da massoterapia',
+                  style: GoogleFonts.poppins(
+                      fontSize: 12, color: AppColors.cinzaTexto)),
+              const SizedBox(height: 12),
+              item('Cada colaborador pode fazer apenas 1 agendamento por semana.'),
+              item('Você pode cancelar pelo sistema com pelo menos $_horasLimiteCancelamento horas de antecedência do horário. O horário volta para a agenda para outro colaborador.'),
+              item('Se não conseguir cancelar no prazo, apresente justificativa ao Sesmt.'),
+              item('Atenção: três faltas consecutivas sem justificativa impedem novos agendamentos por 45 dias.',
+                  destaque: true),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Voltar', style: GoogleFonts.poppins()),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.laranja,
+                foregroundColor: Colors.white),
+            child: Text('Estou ciente, agendar',
+                style: GoogleFonts.poppins(fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
 
   Future<void> _agendar() async {
     if (_dataSelecionada == null || _horarioSelecionado == null) return;
@@ -302,6 +393,9 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
       if (confirmar != true) return;
     }
 
+    // Ciência das diretrizes (Programa Bem na Pole) antes de cada agendamento.
+    if (!await _confirmarCiencia()) return;
+
     setState(() => _salvando = true);
 
     final resultado = await _api.agendarMassoterapia(
@@ -342,7 +436,10 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
     }
   }
 
-  static const _minutosLimiteCancelamento = 15;
+  /// Antecedência mínima (horas) para cancelar — vem da configuração do
+  /// servidor (padrão 36 h, diretrizes do Programa Bem na Pole).
+  int get _horasLimiteCancelamento =>
+      (_statusCiclo?['cancelamento_horas'] as num?)?.toInt() ?? 36;
 
   /// Combina data + horário do agendamento num DateTime (horário de Brasília).
   DateTime? _dataHoraAgendamento(MassoterapiaAgendamentoModel a) {
@@ -362,9 +459,8 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
   bool _podeCancelar(MassoterapiaAgendamentoModel a) {
     final dataHora = _dataHoraAgendamento(a);
     if (dataHora == null) return true;
-    final limite =
-        dataHora.subtract(const Duration(minutes: _minutosLimiteCancelamento));
-    return _brasilia().isBefore(limite);
+    final limite = dataHora.subtract(Duration(hours: _horasLimiteCancelamento));
+    return !_brasilia().isAfter(limite);
   }
 
   Future<void> _cancelar() async {
@@ -373,8 +469,9 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
 
     if (!_podeCancelar(agend)) {
       _mostrarErro(
-          'Cancelamento não permitido: só é possível cancelar até '
-          '$_minutosLimiteCancelamento minutos antes do horário.');
+          'Cancelamento não permitido: só é possível cancelar com pelo menos '
+          '$_horasLimiteCancelamento horas de antecedência. Se precisar, '
+          'apresente justificativa ao Sesmt.');
       return;
     }
 
@@ -502,6 +599,11 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
               ],
             ),
           ),
+          AbasAgendamento(
+            aba: _aba,
+            pendentes: _pendentesAssinatura,
+            onChanged: (v) => setState(() => _aba = v),
+          ),
           Expanded(
             child: Container(
               width: double.infinity,
@@ -512,7 +614,10 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                   top: Radius.circular(28),
                 ),
               ),
-              child: _loading
+              child: _aba == 1
+                  ? MeusAgendamentosView(
+                      tipo: 'massoterapia', onMudou: _carregarPendentes)
+                  : _loading
                   ? _buildLoading()
                   : _erro != null
                   ? _buildErro()
@@ -635,8 +740,19 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
     );
   }
 
+  DateTime? _proximaAbertura;
+
+  String _textoAbertura(DateTime d) {
+    const dias = [
+      'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado', 'domingo'
+    ];
+    String p(int n) => n.toString().padLeft(2, '0');
+    return '${dias[d.weekday - 1]}, ${p(d.day)}/${p(d.month)} às ${p(d.hour)}:${p(d.minute)}';
+  }
+
   Widget _buildSemMassoterapiaHoje() {
     final proxima = _diasDisponiveis.isNotEmpty ? _diasDisponiveis.first : null;
+    final abertura = _proximaAbertura;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
@@ -658,7 +774,9 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
             ),
             const SizedBox(height: 20),
             Text(
-              'Hoje não tem massoterapia',
+              abertura != null
+                  ? 'As marcações estão fechadas'
+                  : 'Hoje não tem massoterapia',
               textAlign: TextAlign.center,
               style: GoogleFonts.poppins(
                 fontSize: 17,
@@ -668,7 +786,9 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              proxima != null
+              abertura != null
+                  ? 'As próximas vagas abrem ${_textoAbertura(abertura)}.'
+                  : proxima != null
                   ? 'A próxima sessão será em\n${_formatarData(proxima)}'
                   : 'Nenhuma sessão agendada no momento.',
               textAlign: TextAlign.center,
@@ -687,18 +807,13 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
 
   Widget _buildMeuAgendamentoBanner() {
     final a = _meuAgendamento!;
-    final jaFoi = a.status == 'VEIO';
-    final naoVeio = a.status == 'NAO_VEIO';
-
+    // O colaborador não vê se foi marcado como "veio" ou "faltou": o banner
+    // é sempre o mesmo, qualquer que seja o status.
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: jaFoi
-              ? [Colors.green.shade500, Colors.green.shade700]
-              : naoVeio
-              ? [Colors.red.shade400, Colors.red.shade700]
-              : [AppColors.laranja, AppColors.magenta],
+          colors: [AppColors.laranja, AppColors.magenta],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -714,11 +829,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
               borderRadius: BorderRadius.circular(14),
             ),
             child: Icon(
-              jaFoi
-                  ? Icons.check_circle_rounded
-                  : naoVeio
-                  ? Icons.cancel_rounded
-                  : Icons.event_available_rounded,
+              Icons.event_available_rounded,
               color: Colors.white,
               size: 26,
             ),
@@ -729,11 +840,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  jaFoi
-                      ? 'Presença confirmada!'
-                      : naoVeio
-                      ? 'Você não compareceu'
-                      : 'Você está agendado!',
+                  'Você está agendado!',
                   style: GoogleFonts.poppins(
                     color: Colors.white,
                     fontWeight: FontWeight.w700,
@@ -770,7 +877,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
           else if (a.status == 'AGENDADO')
             Tooltip(
               message:
-                  'Não é mais possível cancelar (menos de $_minutosLimiteCancelamento min para o horário).',
+                  'Não é mais possível cancelar (faltam menos de $_horasLimiteCancelamento h para o horário). Apresente justificativa ao Sesmt.',
               child: Icon(Icons.lock_clock_rounded,
                   color: Colors.white.withOpacity(0.7), size: 18),
             ),
@@ -962,7 +1069,14 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
         : restam == 1
         ? AppColors.magenta
         : AppColors.laranja;
-    final grupo = g['grupo']?.toString() ?? '';
+    final grupo = '';
+    final totalVagas = (g['vagas_grupo'] as num?)?.toInt() ?? 0;
+    final usadasVagas = (g['usadas'] as num?)?.toInt() ?? 0;
+    final consumo = '$usadasVagas de $totalVagas vagas consumidas';
+    final nomeAgrup = (g['subgrupo'] ?? g['grupo'] ?? '').toString();
+    final quem = nomeAgrup.isEmpty
+        ? 'Seu agrupamento'
+        : 'Você está no agrupamento $nomeAgrup';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
@@ -977,10 +1091,10 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
           Expanded(
             child: Text(
               restam == 0
-                  ? 'Não há mais vagas para seu grupo neste dia.'
+                  ? '$quem: as vagas acabaram neste dia ($consumo).'
                   : restam == 1
-                  ? 'Última vaga do seu grupo neste dia!'
-                  : '$restam vagas para seu grupo neste dia',
+                  ? '$quem: resta 1 vaga disponível neste dia! ($consumo)'
+                  : '$quem: $restam vagas disponíveis neste dia ($consumo).',
               style: GoogleFonts.poppins(
                 fontSize: 13,
                 color: cor,
@@ -1095,7 +1209,8 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
     final passados = _slotsPassados;
     final temMeu =
         _meuAgendamento != null && _meuAgendamento!.status != 'CANCELADO';
-    final bloqueado = _setorLotado || temMeu || _estaBloqueado;
+    final bloqueado =
+        _setorLotado || temMeu || _estaBloqueado || _limiteCicloAtingido;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1411,50 +1526,6 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (a.status == 'VEIO') ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.green.shade50,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: Colors.green.shade200),
-                            ),
-                            child: Text(
-                              'atendido',
-                              style: GoogleFonts.poppins(
-                                fontSize: 10,
-                                color: Colors.green.shade700,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                        if (a.status == 'NAO_VEIO') ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.red.shade50,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: Colors.red.shade200),
-                            ),
-                            child: Text(
-                              'faltou',
-                              style: GoogleFonts.poppins(
-                                fontSize: 10,
-                                color: Colors.red.shade700,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ],

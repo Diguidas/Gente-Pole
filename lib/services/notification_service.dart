@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -10,6 +11,8 @@ import '../core/error_reporter.dart';
 import '../screens/aniversariante_screen.dart';
 import '../screens/ti/chamados_ti_screen.dart';
 import '../screens/feedback/elogiar_screen.dart';
+import '../screens/feedback/feedback_gestor_colab_screen.dart';
+import '../screens/lojinha/lojinha_home_screen.dart';
 import '../screens/pesquisa/pesquisa_list_screen.dart';
 import '../screens/gestor/vagas_gestor_screen.dart';
 import '../screens/massoterapia/massoterapia_screen.dart';
@@ -130,7 +133,7 @@ class NotificationService {
     final initial = await _fcm
         .getInitialMessage()
         .timeout(const Duration(seconds: 5), onTimeout: () => null);
-    if (initial != null) _navigate(initial.data);
+    if (initial != null) unawaited(_navegarQuandoPronto(initial.data));
     trace.add('4 mensagem inicial ok');
 
   }
@@ -195,6 +198,19 @@ class NotificationService {
       // workItemId na hora de abrir o app.
       payload: jsonEncode(message.data),
     );
+  }
+
+  /// App aberto pelo toque na push (estava fechado): o init() roda antes do
+  /// runApp, então o Navigator ainda não existe e o push da tela era
+  /// descartado — caía só no feed. Espera o app montar e a tela inicial
+  /// assentar antes de navegar.
+  static Future<void> _navegarQuandoPronto(Map<String, dynamic>? data) async {
+    for (var i = 0; i < 40; i++) {
+      if (AppNavigator.navigatorKey.currentState != null) break;
+      await Future.delayed(const Duration(milliseconds: 250));
+    }
+    await Future.delayed(const Duration(milliseconds: 800));
+    _navigate(data);
   }
 
   static Map<String, dynamic>? _decodePayload(String? payload) {
@@ -285,9 +301,17 @@ class NotificationService {
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const PerformanceGestorScreen()),
         );
+      case 'colab_feedback': // feedback recebido do gestor
+        AppNavigator.navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const FeedbackGestorColabScreen()),
+        );
       case 'elogiar': // elogio recebido / resposta ao elogio
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const ElogiarScreen()),
+        );
+      case 'lojinha': // lojinha abriu / falta 1 h para fechar
+        AppNavigator.navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const LojinhaHomeScreen()),
         );
       case 'servicos': // notificação antiga, de antes da rota específica
         AppNavigator.goToTab(1);

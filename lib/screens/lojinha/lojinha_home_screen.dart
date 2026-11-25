@@ -4,12 +4,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/app_theme.dart';
 import '../../models/lojinha_model.dart';
 import '../../services/api_service.dart';
+import '../../services/lojinha_fila_service.dart';
+import '../../widgets/lojinha_fila_card.dart';
 import 'lojinha_produtos_screen.dart';
 import 'lojinha_pedidos_screen.dart';
 import 'lojinha_pedido_detalhe_screen.dart';
 
 class LojinhaHomeScreen extends StatefulWidget {
-  const LojinhaHomeScreen({super.key});
+  /// Abre direto em "Meus Pedidos" (usado pelo "Entendi" do aviso de pedido
+  /// reenviado pelo DP e integrado).
+  final bool abrirPedidos;
+
+  const LojinhaHomeScreen({super.key, this.abrirPedidos = false});
 
   @override
   State<LojinhaHomeScreen> createState() => _LojinhaHomeScreenState();
@@ -26,6 +32,9 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
   // Regra "geral" (produtos SAP) aberta agora. A Lojinha também abre só com
   // exclusivos abertos (dia + horário + filial), independente da geral.
   bool _liberadaGeral = true;
+  // Carência de novos admitidos: dias que faltam (null = sem carência).
+  int? _carenciaRestante;
+  int _carenciaDias = 0;
   // Exclusivos abertos agora (dia + horário + filial) e se existe algum
   // exclusivo cadastrado para a filial.
   int _exclusivosLiberadosAgora = 0;
@@ -80,6 +89,30 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
     super.initState();
     _carregarPreferenciaOcultar();
     _carregar();
+    LojinhaFilaService.instance.confirmacoes.addListener(_aoConfirmarFila);
+    LojinhaFilaService.instance.addListener(_aoMudarFila);
+    if (widget.abrirPedidos) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _abrirPedidos();
+      });
+    }
+  }
+
+  /// Um pedido da fila foi confirmado no SAP: recarrega limite e pedidos.
+  void _aoConfirmarFila() {
+    if (mounted) _carregar();
+  }
+
+  /// A fila mudou (ex.: pedido com erro): redesenha os bloqueios.
+  void _aoMudarFila() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    LojinhaFilaService.instance.confirmacoes.removeListener(_aoConfirmarFila);
+    LojinhaFilaService.instance.removeListener(_aoMudarFila);
+    super.dispose();
   }
 
   Future<void> _carregarPreferenciaOcultar() async {
@@ -94,15 +127,72 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
     await prefs.setBool(_kValorOcultoKey, _valorOculto);
   }
 
-  Future<void> _carregar() async {
-    setState(() => _carregando = true);
-    _dados = await _api.buscarDadosFuncionarioLojinha();
-    final liberadaGeral = await _api.lojinhaLiberadaParaFilial(
-      ApiService.chaveFilialCardapio(
-        empresa: _api.colaboradorAtual?.empresa,
-        branch: _api.colaboradorAtual?.branch,
+  // Pedidos do SAP (parte lenta) chegam depois, em segundo plano: a Lojinha
+  // abre só com limites e bloqueio.
+  bool _carregandoPedidos = false;
+  // Avisa a tela de pedidos (aberta) que a lista mudou.
+  final _pedidosAtualizados = ValueNotifier<int>(0);
+  Future<void>? _pedidosFuturo;
+  int _pedidosSeq = 0;
+
+  Future<void> _carregarPedidosSap() {
+    final seq = ++_pedidosSeq;
+    if (mounted) setState(() => _carregandoPedidos = true);
+    return _pedidosFuturo = () async {
+      try {
+        final completo = await _api.buscarDadosFuncionarioLojinha();
+        if (!mounted || seq != _pedidosSeq) return;
+        setState(() {
+          if (completo != null) _dados = completo;
+          _carregandoPedidos = false;
+        });
+        _pedidosAtualizados.value++;
+      } catch (_) {
+        if (mounted && seq == _pedidosSeq) {
+          setState(() => _carregandoPedidos = false);
+          _pedidosAtualizados.value++;
+        }
+      }
+    }();
+  }
+
+  Future<void> _abrirPedidos() async {
+    // Entra na hora: a tela de pedidos mostra "carregando" e se atualiza
+    // sozinha quando os pedidos do SAP chegam (dá para voltar a qualquer momento).
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => LojinhaPedidosScreen(
+          pedidos: _dados?.pedidos ?? const [],
+          pedidosAtuais: () => _dados?.pedidos ?? const [],
+          carregando: () => _carregandoPedidos,
+          atualizacao: _pedidosAtualizados,
+        ),
       ),
     );
+  }
+
+  Future<void> _carregar() async {
+    setState(() => _carregando = true);
+    await _api.restaurarBloqueioLojinha(_api.colaboradorAtual?.matricula);
+    // Confere no servidor (qualquer aparelho) em paralelo com o resto.
+    final bloqueioServidor = _api.consultarBloqueioLojinhaServidor();
+    // Primeira abertura usa a pré-carga leve; recargas (ex.: depois de uma
+    // compra) vão ao SAP de novo.
+    _dados = await _api.buscarDadosFuncionarioLojinha(
+        comPedidos: false, forcarAtualizar: _dados != null);
+    // Carência de novos admitidos (ex.: 45 dias; recontratado não tem).
+    final carencia = await _api
+        .carenciaLojinhaDoColaborador(_api.colaboradorAtual?.id ?? 0);
+    final emCarencia = carencia['bloqueado'] == true;
+    final liberadaGeral = !emCarencia &&
+        await _api.lojinhaLiberadaParaFilial(
+          ApiService.chaveFilialCardapio(
+            empresa: _api.colaboradorAtual?.empresa,
+            branch: _api.colaboradorAtual?.branch,
+          ),
+          colaboradorId: _api.colaboradorAtual?.id,
+        );
     var liberada = liberadaGeral;
     var exclusivosAgora = 0;
     var temExclusivos = false;
@@ -110,19 +200,55 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
       final excl = await _api.buscarExclusivosLojinha();
       temExclusivos = excl.isNotEmpty;
       exclusivosAgora = excl.where((p) => p.disponivelHoje).length;
-      if (!liberada) liberada = exclusivosAgora > 0;
+      if (!liberada && !emCarencia) liberada = exclusivosAgora > 0;
     } catch (_) {}
     await _carregarLimitePedidos();
+    await bloqueioServidor;
     if (!mounted) return;
     setState(() {
       _carregando = false;
       _liberadaParaCompra = liberada;
       _liberadaGeral = liberadaGeral;
+      _carenciaRestante =
+          emCarencia ? (carencia['dias_restantes'] as num?)?.toInt() : null;
+      _carenciaDias = (carencia['dias'] as num?)?.toInt() ?? 0;
       _exclusivosLiberadosAgora = exclusivosAgora;
       _temExclusivos = temExclusivos;
+      // Recusa do servidor/SAP hoje: continua bloqueado depois de recarregar.
+      if (ApiService.lojinhaBloqueadaPeloServidor) _sapEsgotado = true;
     });
-    await _retentarSeValorZerado();
+    // Pedidos do SAP em segundo plano; depois confere se algum veio zerado.
+    _carregarPedidosSap().then((_) => _retentarSeValorZerado());
+    _avisarPedidoPendente();
   }
+
+  bool _pendenteVerificado = false;
+
+  /// Se um pedido ficou "no ar" (queda, página fechada), mostra o que aconteceu.
+  Future<void> _avisarPedidoPendente() async {
+    if (_pendenteVerificado) return;
+    _pendenteVerificado = true;
+    final r = await _api.verificarPedidoLojinhaPendente();
+    if (r == null || !mounted) return;
+    final estado = r['estado'];
+    final msg = estado == 'enviado'
+        ? 'Seu último pedido chegou a ser enviado ao SAP antes da instabilidade. Confira em "Meus Pedidos" e não precisa pedir de novo.'
+        : estado == 'enviando'
+            ? 'Seu último pedido ainda está sendo enviado ao SAP. Aguarde alguns instantes e confira em "Meus Pedidos" antes de pedir de novo.'
+            : 'Não conseguimos confirmar o seu último pedido por causa da instabilidade. Confira em "Meus Pedidos" antes de pedir de novo.';
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Seu último pedido'),
+        content: Text(msg),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Entendi')),
+        ],
+      ),
+    );
+  }
+
 
   /// Se o colaborador já usou o pedido regular e/ou exclusivo do período
   /// (limite configurado no gentepole_admin), marca aqui pra: (1) bloquear
@@ -201,11 +327,30 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
       if (!pendente()) break;
       await Future.delayed(const Duration(seconds: 2));
       if (!mounted) return;
-      final novosDados = await _api.buscarDadosFuncionarioLojinha();
+      final novosDados =
+          await _api.buscarDadosFuncionarioLojinha(forcarAtualizar: true);
       if (!mounted) return;
       setState(() => _dados = novosDados);
     }
     if (mounted) setState(() => _recalculando = false);
+  }
+
+  /// Corpo da tela enquanto carrega: blocos cinza no lugar dos botões, para
+  /// não mostrar (e depois esconder) o "Novo Pedido" antes de saber se a
+  /// Lojinha está liberada.
+  Widget _corpoEsqueleto() {
+    Widget bloco(double h) => Container(
+          height: h,
+          margin: const EdgeInsets.only(bottom: 14),
+          decoration: BoxDecoration(
+            color: Colors.grey.shade200,
+            borderRadius: BorderRadius.circular(18),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(children: [bloco(76), bloco(76), bloco(76)]),
+    );
   }
 
   String _moeda(double v) =>
@@ -217,7 +362,8 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
     final dados = _dados;
 
     return Scaffold(
-      body: Column(
+      body: Stack(children: [
+       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // ── Banner imagem ────────────────────────────────────────────────
@@ -289,7 +435,9 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
                       borderRadius:
                           BorderRadius.vertical(top: Radius.circular(28)),
                     ),
-                    child: SingleChildScrollView(
+                    child: _carregando
+                        ? _corpoEsqueleto()
+                        : SingleChildScrollView(
                       padding: const EdgeInsets.all(20),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -302,19 +450,13 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
                               icone: Icons.receipt_long_rounded,
                               titulo: 'Meus Pedidos',
                               subtitulo:
-                                  '${dados?.pedidos.length ?? 0} pedido${(dados?.pedidos.length ?? 0) != 1 ? 's' : ''} realizados',
+                                  _carregandoPedidos
+                                  ? 'Carregando pedidos…'
+                                  : '${dados?.pedidos.length ?? 0} pedido${(dados?.pedidos.length ?? 0) != 1 ? 's' : ''} realizados',
                               cor: AppColors.magenta,
                               bloqueado: false,
-                              onTap: dados == null
-                                  ? null
-                                  : () => Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => LojinhaPedidosScreen(
-                                            pedidos: dados.pedidos,
-                                          ),
-                                        ),
-                                      ),
+                              onTap: _abrirPedidos,
+                              tag: textoPeriodoPedidos(dados?.pedidos ?? const []),
                             ),
                           ] else ...[
                           // ── Alerta de bloqueio ───────────────────────
@@ -339,7 +481,11 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
                             context,
                             icone: Icons.add_shopping_cart_rounded,
                             titulo: 'Novo Pedido',
-                            subtitulo: (_sapEsgotado && _exclusivoEsgotado)
+                            subtitulo: _pedidoComErro
+                                ? 'Pedido com erro: fale com o DP'
+                                : _semLimite
+                                ? 'Sem limite disponível'
+                                : (_sapEsgotado && _exclusivoEsgotado)
                                 ? 'Você já realizou a compra liberada deste período'
                                 : _limiteItensAtingido
                                     ? 'Você já realizou a compra liberada deste período'
@@ -363,6 +509,9 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
                                   ),
                                 ),
                               );
+                              if (mounted && ApiService.lojinhaBloqueadaPeloServidor) {
+                                setState(() => _sapEsgotado = true);
+                              }
                             },
                           ),
 
@@ -373,19 +522,13 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
                             icone: Icons.receipt_long_rounded,
                             titulo: 'Meus Pedidos',
                             subtitulo:
-                                '${dados?.pedidos.length ?? 0} pedido${(dados?.pedidos.length ?? 0) != 1 ? 's' : ''} realizados',
+                                _carregandoPedidos
+                                  ? 'Carregando pedidos…'
+                                  : '${dados?.pedidos.length ?? 0} pedido${(dados?.pedidos.length ?? 0) != 1 ? 's' : ''} realizados',
                             cor: AppColors.magenta,
                             bloqueado: false,
-                            onTap: dados == null
-                                ? null
-                                : () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => LojinhaPedidosScreen(
-                                          pedidos: dados.pedidos,
-                                        ),
-                                      ),
-                                    ),
+                            onTap: dados == null ? null : _abrirPedidos,
+                            tag: textoPeriodoPedidos(dados?.pedidos ?? const []),
                           ),
 
                           const SizedBox(height: 28),
@@ -439,6 +582,9 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
                 ),
               ],
             ),
+       // Aviso do pedido (em integração / realizado / com erro) também dentro da Lojinha.
+       const Positioned(left: 16, right: 16, bottom: 16, child: LojinhaFilaCard()),
+      ]),
     );
   }
 
@@ -653,7 +799,10 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
                 Icon(Icons.storefront_outlined, size: 20, color: AppColors.cinzaTexto),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text('Lojinha não disponível para compra, só consulta',
+                  child: Text(
+                      _carenciaRestante != null
+                          ? 'Faltam $_carenciaRestante ${_carenciaRestante == 1 ? 'dia' : 'dias'} para você ser efetivado'
+                          : 'Lojinha não disponível para compra, só consulta',
                       style: GoogleFonts.poppins(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
@@ -663,8 +812,11 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-                'A Lojinha ainda não foi liberada pra compra na sua filial. '
-                'Você pode consultar seus pedidos anteriores em "Meus Pedidos".',
+                _carenciaRestante != null
+                    ? 'As compras da Lojinha abrem depois de $_carenciaDias dias de empresa. '
+                        'Você pode consultar seus pedidos anteriores em "Meus Pedidos".'
+                    : 'A Lojinha ainda não foi liberada pra compra na sua filial. '
+                        'Você pode consultar seus pedidos anteriores em "Meus Pedidos".',
                 style: GoogleFonts.poppins(
                     fontSize: 12.5, color: AppColors.cinzaTexto, height: 1.4)),
           ],
@@ -714,20 +866,41 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
   bool get _sapDisponivel => _liberadaGeral && !_sapEsgotado;
   bool get _exclusivoDisponivel =>
       !_exclusivoEsgotado && _exclusivosLiberadosAgora > 0;
-  bool get _nadaDisponivelAgora => !_sapDisponivel && !_exclusivoDisponivel;
+  /// Limite do SAP zerado ou negativo: não dá para comprar (só vale quando o
+  /// SAP respondeu; sem resposta o limite é desconhecido, não zero).
+  bool get _semLimite => _dados != null && _dados!.limiteDisp <= 0;
+
+  /// Pedido que deu erro e o DP ainda não resolveu (reenviar/cancelar): bloqueia
+  /// novas compras até o DP agir.
+  bool get _pedidoComErro => LojinhaFilaService.instance.temErroPendente;
+
+  bool get _nadaDisponivelAgora =>
+      _semLimite ||
+      _pedidoComErro ||
+      (!_sapDisponivel && !_exclusivoDisponivel);
 
   /// Explica, por tipo, por que não dá para comprar agora (já usou o pedido do
   /// período ou não está liberado neste momento). Nulo quando os dois tipos
   /// estão disponíveis.
   Widget? _avisoPedidosUsados() {
     final linhas = <String>[];
-    if (!_liberadaGeral) {
+    final geral = _pedidoComErro || _semLimite;
+    if (_pedidoComErro) {
+      linhas.add(
+          'Seu último pedido deu erro e não foi realizado. O DP já foi avisado: entre em contato com o DP. Novos pedidos ficam bloqueados até o DP resolver.');
+    } else if (_semLimite) {
+      final v = _dados!.limiteDisp;
+      linhas.add(
+          'Seu limite disponível está ${v < 0 ? 'negativo' : 'zerado'} (${_moeda(v)}). Não é possível fazer novos pedidos.');
+    } else if (!_liberadaGeral) {
       linhas.add('Produtos Pole: não estão liberados neste momento.');
     } else if (_sapEsgotado) {
       linhas.add(
           'Produtos Pole: você já realizou o pedido liberado deste período.');
     }
-    if (_exclusivoEsgotado) {
+    if (geral) {
+      // o motivo geral já foi dito; sem avisos por tipo.
+    } else if (_exclusivoEsgotado) {
       linhas.add(
           'Produtos ovos: você já realizou o pedido liberado deste período.');
     } else if (_exclusivosLiberadosAgora == 0 && _temExclusivos) {
@@ -807,13 +980,15 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
     required Color cor,
     required bool bloqueado,
     required VoidCallback? onTap,
+    String? tag,
   }) {
     final desabilitado = bloqueado && titulo == 'Novo Pedido';
     return GestureDetector(
       onTap: desabilitado ? null : onTap,
       child: Opacity(
         opacity: desabilitado ? 0.5 : 1,
-        child: Container(
+        child: Stack(children: [
+         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
             color: Colors.white,
@@ -855,7 +1030,9 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
                   color: AppColors.cinzaTexto, size: 22),
             ],
           ),
-        ),
+         ),
+         if (tag != null) Positioned(top: 8, right: 12, child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3), decoration: BoxDecoration(color: cor.withOpacity(0.12), borderRadius: BorderRadius.circular(10)), child: Text(tag, style: GoogleFonts.poppins(fontSize: 10.5, fontWeight: FontWeight.w600, color: cor)))),
+        ]),
       ),
     );
   }

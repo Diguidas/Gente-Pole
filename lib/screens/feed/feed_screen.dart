@@ -12,6 +12,7 @@ import 'package:gentepole/models/aniversariante_model.dart';
 import 'package:gentepole/models/feed_post_model.dart';
 import 'package:gentepole/screens/aniversariante_screen.dart';
 import 'package:gentepole/screens/feedback/feedback_gestor_colab_screen.dart';
+import 'package:gentepole/screens/gestor/feedback_gestor_screen.dart';
 import 'package:gentepole/screens/gamificacao/gamificacao_screen.dart';
 import 'package:gentepole/screens/login_screen.dart';
 import 'package:gentepole/screens/avaliacao/avaliacao_screen.dart';
@@ -24,6 +25,7 @@ import 'package:gentepole/screens/ti/chamados_ti_screen.dart';
 import 'package:gentepole/services/api_service.dart';
 import 'package:gentepole/widgets/enquete_card.dart';
 import 'package:gentepole/widgets/humor_painel_card.dart';
+import 'package:gentepole/widgets/cardapio_aviso_card.dart';
 import 'package:gentepole/widgets/mencao.dart';
 import 'package:gentepole/widgets/texto_recolhivel.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -31,8 +33,13 @@ import 'package:image_picker/image_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/gestures.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'comentarios_sheet.dart';
+import '../../widgets/assinatura_pendente_card.dart';
 
 const _douradoResposta = Color(0xFFB8860B);
+
+/// Sinal "volte ao topo": disparado ao tocar no ícone Home com o feed já aberto.
+final ValueNotifier<int> feedTopoSinal = ValueNotifier<int>(0);
 
 class FeedScreen extends StatefulWidget {
   const FeedScreen({super.key});
@@ -88,6 +95,9 @@ class _FeedScreenState extends State<FeedScreen> {
   // Avaliações de desempenho liberadas e ainda não respondidas (lembrete fixo)
   List<Map<String, dynamic>> _avaliacoesPendentes = [];
   List<Map<String, dynamic>> _feedbacksPresenciaisPendentes = [];
+  // Feedback recebido ainda não visto / pedidos de feedback (gestor).
+  int _feedbacksNaoVistos = 0;
+  int _pedidosFeedback = 0;
 
   // Saldo de Polens (gamificação) — null enquanto carrega, pra não piscar "0"
   int? _meusPontos;
@@ -112,8 +122,10 @@ class _FeedScreenState extends State<FeedScreen> {
     _carregarAvaliacoesPendentes();
     _carregarAgendamentosSaude();
     _carregarFeedbacksPresenciaisPendentes();
+    _carregarAvisosFeedback();
     _carregarChamadosParaAvaliar();
     _scrollCtrl.addListener(_onScroll);
+    feedTopoSinal.addListener(_voltarAoTopo);
     _assinarStatusPosts();
     PontosBus.versao.addListener(_carregarPontos);
   }
@@ -121,6 +133,7 @@ class _FeedScreenState extends State<FeedScreen> {
   @override
   void dispose() {
     PontosBus.versao.removeListener(_carregarPontos);
+    feedTopoSinal.removeListener(_voltarAoTopo);
     _statusChannel?.unsubscribe();
     _scrollCtrl.dispose();
     super.dispose();
@@ -329,6 +342,26 @@ class _FeedScreenState extends State<FeedScreen> {
     } catch (_) {}
   }
 
+  Future<void> _carregarAvisosFeedback() async {
+    final colab = _api.colaboradorAtual;
+    if (colab == null) return;
+    try {
+      final recebidos = await _api.contarFeedbacksGestorNaoLidos();
+      var pedidos = 0;
+      if (colab.ehGestor) {
+        pedidos = (await _api.listarSolicitacoesFeedbackRecebidas(
+                int.parse(colab.id.toString()),
+                apenasPendentes: true))
+            .length;
+      }
+      if (!mounted) return;
+      setState(() {
+        _feedbacksNaoVistos = recebidos;
+        _pedidosFeedback = pedidos;
+      });
+    } catch (_) {}
+  }
+
   Future<void> _carregarFeedbacksPresenciaisPendentes() async {
     final colaboradorId = _api.colaboradorAtual?.id;
     if (colaboradorId == null) return;
@@ -363,91 +396,228 @@ class _FeedScreenState extends State<FeedScreen> {
     const labels = ['Péssimo', 'Ruim', 'Ok', 'Bem', 'Ótimo(a)'];
     final label = labels[nivel - 1];
 
-    // Dialog perguntando o motivo
+    // Ruim/péssimo: anotação obrigatória que vai só para o RH.
+    if (nivel <= 2) {
+      await _registrarHumorNegativo(nivel, label);
+      return;
+    }
+
+    // Passo 1: grava só a carinha, na hora.
+    final ok = await _api.registrarHumor(nivel: nivel);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Erro ao registrar humor.'),
+        backgroundColor: AppColors.erro,
+      ));
+      return;
+    }
+    // Atualiza o card imediatamente sem esperar o DB
+    setState(() => _humorHoje = {'nivel': nivel});
+    _carregarHumor(); // sincroniza com DB em background
+
+    // Passo 2: anotação opcional (só aparece depois que o endomkt aprovar).
     final motivoCtrl = TextEditingController();
-    final confirmou = await showDialog<bool>(
+    final enviar = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Como você está?', style: AppTextStyles.tituloMedio),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Você selecionou: $label', style: AppTextStyles.corpoNormal),
-            const SizedBox(height: 12),
-            TextField(
-              controller: motivoCtrl,
-              maxLines: 3,
-              style: AppTextStyles.corpoNormal,
-              decoration: InputDecoration(
-                hintText: 'Por que você está assim? (opcional)',
-                hintStyle: GoogleFonts.poppins(
-                  color: AppColors.cinzaTexto.withOpacity(0.6),
-                  fontSize: 13,
-                ),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                contentPadding: const EdgeInsets.all(12),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setStateDialog) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text('Humor registrado!', style: AppTextStyles.tituloMedio),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Você está: $label', style: AppTextStyles.corpoNormal),
+              const SizedBox(height: 4),
+              Text(
+                'Quer deixar uma anotação? Ela só aparece depois que o endomkt aprovar.',
+                style: AppTextStyles.corpoCinza,
               ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: motivoCtrl,
+                maxLines: 3,
+                onChanged: (_) => setStateDialog(() {}),
+                style: AppTextStyles.corpoNormal,
+                decoration: InputDecoration(
+                  hintText: 'Conte o que está acontecendo (opcional)',
+                  hintStyle: GoogleFonts.poppins(
+                    color: AppColors.cinzaTexto.withOpacity(0.6),
+                    fontSize: 13,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  contentPadding: const EdgeInsets.all(12),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text('Agora não', style: AppTextStyles.corpoCinza),
+            ),
+            ElevatedButton(
+              onPressed: motivoCtrl.text.trim().isEmpty
+                  ? null
+                  : () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.magenta,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+              child: Text('Enviar anotação', style: AppTextStyles.botaoPrimario),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text('Cancelar', style: AppTextStyles.corpoCinza),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.magenta,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-              ),
-            ),
-            child: Text('OK', style: AppTextStyles.botaoPrimario),
-          ),
-        ],
       ),
     );
-
-    if (confirmou != true || !mounted) return;
-
-    final motivo = motivoCtrl.text.trim();
-    final ok = await _api.registrarHumor(
-      nivel: nivel,
-      motivo: motivo.isNotEmpty ? motivo : null,
-    );
+    final motivo = enviar == true ? motivoCtrl.text.trim() : '';
     if (!mounted) return;
 
-    if (ok) {
-      // Atualiza o card imediatamente sem esperar o DB
-      if (mounted) setState(() => _humorHoje = {'nivel': nivel});
-      _carregarHumor(); // sincroniza com DB em background
+    // Cria post automático no feed. *nome* entre asteriscos é o mesmo
+    // padrão usado nos posts de aniversário — o _PostCard reconhece e
+    // destaca automaticamente.
+    // Mesmo texto do web: nome normalizado (apelido ou primeiro nome, sem
+    // CAIXA ALTA) e o nível em minúsculas no meio da frase.
+    final colab = _api.colaboradorAtual;
+    final nome = colab == null ? 'Alguém' : nomeCurto(colab.nome, colab.apelido);
+    final nivelTxt = label.toLowerCase();
+    final conteudo = motivo.isNotEmpty
+        ? '*$nome* está se sentindo $nivelTxt\n\n$motivo'
+        : '*$nome* está se sentindo $nivelTxt';
 
-      // Cria post automático no feed. *nome* entre asteriscos é o mesmo
-      // padrão usado nos posts de aniversário — o _PostCard reconhece e
-      // destaca automaticamente.
-      // Mesmo texto do web: nome normalizado (apelido ou primeiro nome, sem
-      // CAIXA ALTA) e o nível em minúsculas no meio da frase.
-      final colab = _api.colaboradorAtual;
-      final nome = colab == null ? 'Alguém' : nomeCurto(colab.nome, colab.apelido);
-      final nivelTxt = label.toLowerCase();
-      final conteudo = motivo.isNotEmpty
-          ? '*$nome* está se sentindo $nivelTxt\n\n$motivo'
-          : '*$nome* está se sentindo $nivelTxt';
-
-      await _api.criarPost(
-        conteudo: conteudo,
-        destinatario: 'todos',
-        tipo: 'humor',
-        temTextoLivre: motivo.isNotEmpty,
-      );
-      _carregarFeed(reiniciar: true);
-      await _mostrarBannerHumor(nivel);
+    await _api.criarPost(
+      conteudo: conteudo,
+      destinatario: 'todos',
+      tipo: 'humor',
+      temTextoLivre: motivo.isNotEmpty,
+    );
+    // A anotação só entra no registro DEPOIS de o post de moderação existir
+    // (assim ela nunca fica visível sem passar pelo endomkt).
+    if (motivo.isNotEmpty) {
+      await _api.adicionarAnotacaoHumor(motivo: motivo);
     }
+    _carregarFeed(reiniciar: true);
+    await _mostrarBannerHumor(nivel);
+  }
+
+  /// Humor ruim/péssimo (mesmo fluxo do web): a pessoa precisa escrever o
+  /// motivo (mín. 20 caracteres). O texto vai só para o RH — não vai para o
+  /// feed nem para o endomkt — e o humor conta normalmente no termômetro.
+  Future<void> _registrarHumorNegativo(int nivel, String label) async {
+    final ctrl = TextEditingController();
+    final minimo = ApiService.minAnotacaoHumorNegativo;
+    final enviar = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text('Você está: $label', style: AppTextStyles.tituloMedio),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Conte o que está acontecendo. Só o RH lê este texto — ele não '
+                'aparece no feed.',
+                style: AppTextStyles.corpoCinza,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                maxLines: 4,
+                maxLength: 500,
+                autofocus: true,
+                onChanged: (_) => setD(() {}),
+                style: AppTextStyles.corpoNormal,
+                decoration: InputDecoration(
+                  hintText: 'Escreva pelo menos $minimo caracteres',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  contentPadding: const EdgeInsets.all(12),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text('Cancelar', style: AppTextStyles.corpoCinza),
+            ),
+            ElevatedButton(
+              onPressed: ctrl.text.trim().length >= minimo
+                  ? () => Navigator.pop(ctx, true)
+                  : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.magenta,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+              child: Text('Registrar', style: AppTextStyles.botaoPrimario),
+            ),
+          ],
+        ),
+      ),
+    );
+    final texto = ctrl.text.trim();
+    ctrl.dispose();
+    if (enviar != true || !mounted) return;
+
+    final ok = await _api.registrarHumorNegativo(nivel: nivel, anotacao: texto);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Erro ao registrar humor.'),
+        backgroundColor: AppColors.erro,
+      ));
+      return;
+    }
+    setState(() => _humorHoje = {'nivel': nivel});
+    _carregarHumor();
+
+    // Post do feed só com o nível (sem o texto da pessoa).
+    final colab = _api.colaboradorAtual;
+    final nome = colab == null ? 'Alguém' : nomeCurto(colab.nome, colab.apelido);
+    await _api.criarPost(
+      conteudo: '*$nome* está se sentindo ${label.toLowerCase()}',
+      destinatario: 'todos',
+      tipo: 'humor',
+      temTextoLivre: false,
+    );
+    _carregarFeed(reiniciar: true);
+
+    // Pop-up de ajuda cadastrado pelo RH (se houver), como no web.
+    final ajuda = await _api.buscarAjudaHumorParaColab();
+    if (!mounted) return;
+    if (ajuda != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: (ajuda['titulo'] ?? '').toString().trim().isEmpty
+              ? null
+              : Text(ajuda['titulo'].toString(),
+                  style: AppTextStyles.tituloMedio),
+          content: Text(ajuda['mensagem'].toString(),
+              style: AppTextStyles.corpoNormal),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Entendi'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+    }
+    await _mostrarBannerHumor(nivel);
   }
 
   /// Mensagem de apoio configurada para o nível de humor escolhido (igual ao
@@ -520,35 +690,68 @@ class _FeedScreenState extends State<FeedScreen> {
       });
     }
 
-    final novos = await _api.buscarFeed(pagina: _pagina);
-    // Reações da página inteira numa consulta só (em vez de uma por post).
+    final paginaPedida = _pagina;
+    List<FeedPostModel> novos;
+    List<Map<String, dynamic>>? enquetes;
+    Map<int, Map<String, dynamic>> enquetesDeComunicado;
     try {
-      await _api.precarregarReacoes(novos.map((p) => p.id));
-    } catch (_) {}
-    final enquetes = _pagina == 0 ? await EnqueteCard.carregarAtivas() : null;
-    // Enquetes anexadas aos comunicados desta página (aparecem dentro do card
-    // do comunicado, em qualquer estado).
-    final enquetesDeComunicado = await EnqueteCard.carregarPorIds([
-      for (final p in novos)
-        if (p.enqueteId != null) p.enqueteId!,
-    ]);
+      novos = await _api.buscarFeed(pagina: paginaPedida);
+      // Reações da página inteira numa consulta só (em vez de uma por post).
+      try {
+        await _api.precarregarReacoes(novos.map((p) => p.id));
+      } catch (_) {}
+      enquetes = paginaPedida == 0 ? await EnqueteCard.carregarAtivas() : null;
+      // Enquetes anexadas aos comunicados desta página (aparecem dentro do card
+      // do comunicado, em qualquer estado).
+      enquetesDeComunicado = await EnqueteCard.carregarPorIds([
+        for (final p in novos)
+          if (p.enqueteId != null) p.enqueteId!,
+      ]);
+    } catch (_) {
+      // Falhou (rede): destrava o rodapé e volta a página para tentar de novo
+      // no próximo scroll, em vez de ficar carregando para sempre.
+      if (!mounted) return;
+      setState(() {
+        if (paginaPedida > 0 && _pagina == paginaPedida) _pagina--;
+        _carregando = false;
+        _carregandoMais = false;
+      });
+      return;
+    }
     if (!mounted) return;
 
     setState(() {
       if (enquetes != null) _enquetes = enquetes;
       if (reiniciar) _enquetesComunicado = {};
       _enquetesComunicado.addAll(enquetesDeComunicado);
-      _posts.addAll(novos);
+      // Sem repetir o que já está na lista (comunicado fixado, por exemplo).
+      final jaTem = {for (final p in _posts) p.id};
+      _posts.addAll(novos.where((p) => !jaTem.contains(p.id)));
       // "Tem mais" vem da página bruta do banco (o filtro por destinatário
       // pode reduzir a lista devolvida mesmo havendo mais posts).
       _temMais = _api.feedTemMaisPaginas;
       _carregando = false;
       _carregandoMais = false;
     });
+    // Página inteira filtrada (ex.: só posts de humor, que não aparecem no
+    // feed): busca a seguinte em vez de mostrar "Nenhuma publicação ainda".
+    if (_temMais && _posts.length < 5 && _pagina < 15) {
+      _carregarProximaPagina();
+    }
   }
 
   /// Posts + enquetes ativas intercalados por data de criação (mais novo primeiro).
   List<Widget> _postsComEnquetes(List<FeedPostModel> posts, int? meuId) {
+    DateTime? limiteEnquetes;
+    if (_temMais) {
+      final datas = [
+        for (final p in _posts)
+          if (p.tipo != 'comunicado') p.criadoEm,
+      ];
+      if (datas.isNotEmpty) {
+        limiteEnquetes = datas.reduce((a, b) => a.isBefore(b) ? a : b);
+      }
+    }
     final itens = <({DateTime data, bool fixado, Widget widget})>[
       for (final p in posts)
         (
@@ -563,7 +766,13 @@ class _FeedScreenState extends State<FeedScreen> {
             enquete: p.enqueteId == null ? null : _enquetesComunicado[p.enqueteId],
           ),
         ),
+      // Enquete mais antiga que o último post carregado espera a sua vez
+      // (senão ocuparia o lugar de posts que ainda vão chegar).
       for (final e in _enquetes)
+        if (limiteEnquetes == null ||
+            !(DateTime.tryParse(e['criado_em']?.toString() ?? '') ??
+                    DateTime.fromMillisecondsSinceEpoch(0))
+                .isBefore(limiteEnquetes))
         (
           data: DateTime.tryParse(e['criado_em']?.toString() ?? '') ??
               DateTime.fromMillisecondsSinceEpoch(0),
@@ -583,15 +792,30 @@ class _FeedScreenState extends State<FeedScreen> {
     return itens.map((e) => e.widget).toList();
   }
 
+  /// Volta ao topo do feed (toque no ícone Home já estando nele).
+  void _voltarAoTopo() {
+    if (!_scrollCtrl.hasClients) return;
+    _scrollCtrl.animateTo(0,
+        duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
+  }
+
+  void _carregarProximaPagina() {
+    if (_carregandoMais || !_temMais || _carregando) return;
+    setState(() {
+      _pagina++;
+      _carregandoMais = true;
+    });
+    _carregarFeed();
+  }
+
   void _onScroll() {
-    if (_carregandoMais || !_temMais) return;
+    if (!_scrollCtrl.hasClients) return;
+    // Enquanto a prévia ainda esconde posts já carregados ("Mostrar mais"),
+    // não adianta buscar mais: eles só apareceriam quando o botão fosse tocado.
+    if (_posts.length > _quantidadePostsVisiveis) return;
     if (_scrollCtrl.position.pixels >=
         _scrollCtrl.position.maxScrollExtent - 200) {
-      setState(() {
-        _pagina++;
-        _carregandoMais = true;
-      });
-      _carregarFeed();
+      _carregarProximaPagina();
     }
   }
 
@@ -1160,14 +1384,36 @@ class _FeedScreenState extends State<FeedScreen> {
       if (_banners.isNotEmpty) _buildBannerHome(),
       _buildHumorCard(),
       if (_celebracoesRecebidas.isNotEmpty) _buildCelebracoesRecebidasCard(),
+      if (_feedbacksNaoVistos > 0)
+        _buildAvisoFeedbackCard(
+          icone: Icons.forum_outlined,
+          titulo: _feedbacksNaoVistos == 1
+              ? 'Você recebeu 1 feedback'
+              : 'Você recebeu $_feedbacksNaoVistos feedbacks',
+          subtitulo: 'Toque para ler o que seu gestor escreveu para você.',
+          tela: const FeedbackGestorColabScreen(),
+        ),
+      if (_pedidosFeedback > 0)
+        _buildAvisoFeedbackCard(
+          icone: Icons.mark_chat_unread_outlined,
+          titulo: _pedidosFeedback == 1
+              ? '1 colaborador pediu um feedback seu'
+              : '$_pedidosFeedback colaboradores pediram um feedback seu',
+          subtitulo: 'Toque para atender ou recusar as solicitações.',
+          tela: const FeedbackGestorScreen(),
+        ),
       if (_feedbacksPresenciaisPendentes.isNotEmpty) _buildFeedbackPresencialPendenteCard(),
       if (_chamadosParaAvaliar.isNotEmpty) _buildChamadoTiAvaliarCard(),
       if (_pesquisaExperienciaPendente != null)
         _buildPesquisaExperienciaCard(),
       for (final a in _avaliacoesPendentes) _buildAvaliacaoPendenteCard(a),
       if (_pesquisasPendentes.isNotEmpty) _buildPesquisasPendentesCard(),
+      // Atendimento registrado pela profissional, esperando minha assinatura.
+      const AssinaturaPendenteCard(),
       for (final a in _agendamentosSaude) _buildAgendamentoSaudeCard(a),
       if (_exameAgendado != null) _buildExameCard(_exameAgendado!),
+      // "Prepare-se para o almoço" (se a Nutrição ligou e estiver no horário).
+      const CardapioAvisoCard(),
       _InlineComposer(
         api: _api,
         onPublicado: () => _carregarFeed(reiniciar: true),
@@ -1193,8 +1439,14 @@ class _FeedScreenState extends State<FeedScreen> {
       child: SizedBox(
         width: double.infinity,
         child: OutlinedButton.icon(
-          onPressed: () =>
-              setState(() => _quantidadePostsVisiveis += _previaPostsCount),
+          onPressed: () {
+            setState(() => _quantidadePostsVisiveis += _previaPostsCount);
+            // Está acabando o que já foi carregado: busca a próxima página
+            // antes de a pessoa chegar ao fim, sem esperar o scroll.
+            if (_posts.length - _quantidadePostsVisiveis < _previaPostsCount) {
+              _carregarProximaPagina();
+            }
+          },
           icon: const Icon(Icons.expand_more_rounded, size: 18),
           label: Text(
             'Mostrar mais posts ($restantes)',
@@ -1487,6 +1739,60 @@ class _FeedScreenState extends State<FeedScreen> {
     );
   }
 
+  Widget _buildAvisoFeedbackCard({
+    required IconData icone,
+    required String titulo,
+    required String subtitulo,
+    required Widget tela,
+  }) {
+    const cor = Color(0xFF6366F1);
+    return GestureDetector(
+      onTap: () async {
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => tela));
+        _carregarAvisosFeedback();
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: cor.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: cor.withOpacity(0.3)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: cor.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icone, color: cor),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(titulo,
+                      style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.dark)),
+                  const SizedBox(height: 2),
+                  Text(subtitulo,
+                      style: GoogleFonts.poppins(
+                          fontSize: 12, color: AppColors.cinzaTexto)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: cor),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildFeedbackPresencialPendenteCard() {
     final qtd = _feedbacksPresenciaisPendentes.length;
     return GestureDetector(
@@ -1563,6 +1869,7 @@ class _FeedScreenState extends State<FeedScreen> {
               titulo: p['titulo'] as String? ?? 'Período de Experiência',
               anonima: p['anonima'] as bool? ?? false,
               pedirOptIn: p['pedir_opt_in'] as bool? ?? false,
+              imagemUrl: p['imagem_url'] as String?,
             ),
           ),
         );
@@ -3527,6 +3834,12 @@ class _PostCard extends StatelessWidget {
               key: ValueKey('reacoes_${post.id}'),
               postId: post.id,
               meuId: meuId,
+              ladoDireito: ComentariosLinha(
+                key: ValueKey('coment_${post.id}'),
+                postId: post.id,
+                criadoEm: post.criadoEm,
+                permiteComunicado: post.permiteComentarios,
+              ),
             ),
         ],
       ),
@@ -3826,7 +4139,13 @@ class _PostCard extends StatelessWidget {
 class _ReacoesBar extends StatefulWidget {
   final int postId;
   final int? meuId;
-  const _ReacoesBar({super.key, required this.postId, required this.meuId});
+  /// Botão ao lado do "Curtir" (comentários).
+  final Widget? ladoDireito;
+  const _ReacoesBar(
+      {super.key,
+      required this.postId,
+      required this.meuId,
+      this.ladoDireito});
 
   @override
   State<_ReacoesBar> createState() => _ReacoesBarState();
@@ -3991,6 +4310,7 @@ class _ReacoesBarState extends State<_ReacoesBar> {
               ),
             ),
           ),
+        Row(children: [
         TapRegion(
           groupId: widget.postId,
           child: Padding(
@@ -3998,7 +4318,6 @@ class _ReacoesBarState extends State<_ReacoesBar> {
             child: GestureDetector(
               onTap: _alternarOverlay,
               child: Container(
-                width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.start,
@@ -4031,6 +4350,8 @@ class _ReacoesBarState extends State<_ReacoesBar> {
             ),
           ),
         ),
+        if (widget.ladoDireito != null) widget.ladoDireito!,
+        ]),
       ],
     );
   }

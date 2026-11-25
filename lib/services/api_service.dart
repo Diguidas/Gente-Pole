@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:math';
+import 'lojinha_fila_service.dart';
+import 'sessao_servidor.dart';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -26,6 +29,15 @@ int chavePesoCiclo(int cicloId) => -cicloId;
 
 /// Serviço central de API.
 /// TODA comunicação com o banco passa por aqui.
+/// Anexos sensíveis ficam em buckets PRIVADOS: o link guardado é assinado (5 anos), não público.
+const int _kValidadeAnexo = 60 * 60 * 24 * 365 * 5;
+
+/// Colunas de `colaboradores` que o app pode ler (cpf, email e fcm_token são privados; vêm de app_contato_de()).
+const String kColabCols =
+    'id, matricula, nome, setor, data_nascimento, data_admissao, cargo, supervisor_id, foto_url, atualizado_em, '
+    'cliente_sap, supervisor_nome, cod_centro, empresa, demitido, eh_gestor, branch, horario_trabalho, '
+    'setor_origem_externo, codigo_secao, codigo_cargo, codigo_horario, apelido';
+
 class ApiService {
   static final ApiService _instance = ApiService._internal();
   factory ApiService() => _instance;
@@ -68,6 +80,7 @@ class ApiService {
 
   Future<void> limparSessao() async {
     colaboradorAtual = null;
+    await SessaoServidor.encerrar();
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kMatriculaKey);
     await prefs.remove(_kEmpresaKey);
@@ -108,9 +121,16 @@ class ApiService {
     final empresa = prefs.getString(_kEmpresaKey);
     if (matricula == null || empresa == null) return false;
 
+    // Sem sessão válida no servidor (login antigo, expirada ou revogada), pede
+    // o login de novo. Sem rede, não derruba quem já estava logado.
+    if (await SessaoServidor.restaurar() == EstadoSessao.invalida) {
+      await prefs.remove(_kMatriculaKey);
+      await prefs.remove(_kEmpresaKey);
+      return false;
+    }
+
     final data = await _client
-        .from('colaboradores')
-        .select()
+        .from('colaboradores').select(kColabCols)
         .eq('matricula', matricula)
         .eq('empresa', empresa)
         .maybeSingle();
@@ -119,7 +139,10 @@ class ApiService {
       await prefs.remove(_kEmpresaKey);
       return false;
     }
-    colaboradorAtual = ColaboradorModel.fromJson(data);
+    final atual = ColaboradorModel.fromJson(data);
+    // A data de nascimento fica numa tabela privada: busca a do próprio.
+    final nasc = await carregarNascimentos([atual.id]);
+    colaboradorAtual = (await _comCpfProprio(atual)).comNascimento(nasc[atual.id]);
     return true;
   }
 
@@ -130,40 +153,32 @@ class ApiService {
   ) async {
     final cpfLimpo = cpf.replaceAll(RegExp(r'[^0-9]'), '');
 
-    final resultColaborador = await _client
-        .from('colaboradores')
-        .select()
-        .eq('cpf', cpfLimpo)
-        .order('demitido', ascending: true, nullsFirst: true).order('data_admissao', ascending: false).limit(1).maybeSingle();
+    // Antes do login ainda não há sessão: o servidor identifica o dono do CPF e
+    // devolve só o necessário (sem data de nascimento nem e-mail).
+    final identificado = await _client.rpc('app_identificar_cpf', params: {'p_cpf': cpfLimpo});
 
-    if (resultColaborador == null) {
+    if (identificado == null) {
       // Verifica se é um fornecedor cadastrado em usuarios_app (por CPF)
-      final resultFornecedor = await _client
-          .from('usuarios_app')
-          .select('id')
-          .eq('cpf', cpfLimpo)
-          .eq('ativo', true)
-          .maybeSingle();
-      if (resultFornecedor != null) {
+      final ehFornecedor = await _client.rpc('app_cpf_e_fornecedor', params: {'p_cpf': cpfLimpo});
+      if (ehFornecedor == true) {
         return (status: 'FORNECEDOR', colaborador: null);
       }
       return (status: 'NAO_ENCONTRADO', colaborador: null);
     }
 
-    final colaborador = ColaboradorModel.fromJson(resultColaborador);
+    final colaborador =
+        ColaboradorModel.fromJson(Map<String, dynamic>.from(identificado as Map));
     if (!await acessoLiberado(colaborador.matricula, colaborador.empresa ?? '')) {
       return (status: 'SEM_ACESSO', colaborador: null);
     }
     colaboradorAtual = colaborador;
 
-    final resultAuth = await _client
-        .from('usuarios_auth')
-        .select('id')
-        .eq('matricula', colaborador.matricula)
-        .eq('empresa', colaborador.empresa!)
-        .maybeSingle();
+    final temConta = await _client.rpc('app_tem_conta', params: {
+      'p_matricula': colaborador.matricula,
+      'p_empresa': colaborador.empresa!,
+    });
 
-    return resultAuth == null
+    return temConta != true
         ? (status: 'PRIMEIRO_ACESSO', colaborador: colaborador)
         : (status: 'CADASTRADO', colaborador: colaborador);
   }
@@ -177,27 +192,23 @@ class ApiService {
     if (empresa == null) return false;
     if (!await acessoLiberado(matricula, empresa)) return false;
     try {
-      // Confere a data de nascimento digitada (AAAA-MM-DD) com o cadastro antes
-      // de criar a senha — igual ao web. (A trava definitiva precisa existir
-      // também dentro da função criar_usuario_auth, no banco.)
-      final colab = await _client
-          .from('colaboradores')
-          .select('data_nascimento')
-          .eq('matricula', matricula)
-          .eq('empresa', empresa)
-          .maybeSingle();
-      final nascBd = (colab?['data_nascimento'] as String? ?? '');
-      if (dataNascimento.isEmpty ||
-          nascBd.isEmpty ||
-          !nascBd.startsWith(dataNascimento)) {
-        return false;
-      }
+      // A data de nascimento (AAAA-MM-DD) é conferida no servidor, dentro de
+      // criar_usuario_auth (o app nem consegue mais ler a data de nascimento
+      // antes do login).
+      if (dataNascimento.isEmpty) return false;
       await _client.rpc('criar_usuario_auth', params: {
         'p_matricula': matricula,
         'p_empresa': empresa,
         'p_senha_hash': _hash(senha),
         'p_data_nascimento': dataNascimento,
       });
+      // Conta recém-criada: já abre a sessão com a senha que a pessoa definiu.
+      final entrou = await SessaoServidor.entrar(
+        matricula: matricula,
+        empresa: empresa,
+        senhaHash: _hash(senha),
+      );
+      if (entrou) await _recarregarColaboradorAtual(matricula, empresa);
       return true;
     } catch (e, st) {
       debugPrint('criarConta ERRO matricula=$matricula empresa=$empresa: $e');
@@ -211,15 +222,45 @@ class ApiService {
     required String empresa,
     required String senha,
   }) async {
-    final data = await _client
-        .from('usuarios_auth')
-        .select('senha_hash')
-        .eq('matricula', matricula)
-        .eq('empresa', empresa)
-        .maybeSingle();
-    if (data == null) return false;
-    if (data['senha_hash'] != _hash(senha)) return false;
-    return acessoLiberado(matricula, empresa);
+    // A senha é conferida no servidor (com limite de tentativas); o hash
+    // nunca volta para o aparelho. O servidor devolve uma sessão, que passa a
+    // acompanhar as consultas ao banco.
+    final ok = await SessaoServidor.entrar(
+      matricula: matricula,
+      empresa: empresa,
+      senhaHash: _hash(senha),
+    );
+    if (!ok) return false;
+    // Agora que há sessão, recarrega o cadastro completo (a identificação antes
+    // do login traz só o básico).
+    await _recarregarColaboradorAtual(matricula, empresa);
+    return true;
+  }
+
+  /// O CPF fica fora do alcance das consultas diretas: o do próprio vem pelo servidor.
+  Future<ColaboradorModel> _comCpfProprio(ColaboradorModel c) async {
+    try {
+      final r = await _client.rpc('app_contato_de', params: {'p_ids': [c.id]}) as List;
+      if (r.isNotEmpty) return c.comCpf(r.first['cpf'] as String?);
+    } catch (_) {}
+    return c;
+  }
+
+  Future<void> _recarregarColaboradorAtual(String matricula, String empresa) async {
+    try {
+      final data = await _client
+          .from('colaboradores').select(kColabCols)
+          .eq('matricula', matricula)
+          .eq('empresa', empresa)
+          .maybeSingle();
+      if (data != null) {
+        final c = ColaboradorModel.fromJson(data);
+        final nasc = await carregarNascimentos([c.id]);
+        colaboradorAtual = (await _comCpfProprio(c)).comNascimento(nasc[c.id]);
+      }
+    } catch (_) {
+      // mantém o cadastro básico; as telas recarregam o que precisam
+    }
   }
 
   /// Reseta a senha de quem já tem conta, mediante confirmação da data de
@@ -232,28 +273,15 @@ class ApiService {
     required String novaSenha,
   }) async {
     try {
-      final colaborador = await _client
-          .from('colaboradores')
-          .select('data_nascimento')
-          .eq('matricula', matricula)
-          .eq('empresa', empresa)
-          .maybeSingle();
-      if (colaborador == null) return false;
-      final nascBd = (colaborador['data_nascimento'] as String? ?? '');
-      if (dataNascimento.isEmpty ||
-          nascBd.isEmpty ||
-          !nascBd.startsWith(dataNascimento)) {
-        return false;
-      }
-      if (!await acessoLiberado(matricula, empresa)) return false;
-
-      final auth = await _client
-          .from('usuarios_auth')
-          .update({'senha_hash': _hash(novaSenha)})
-          .eq('matricula', matricula)
-          .eq('empresa', empresa)
-          .select('id');
-      return auth.isNotEmpty;
+      if (dataNascimento.isEmpty) return false;
+      // A data de nascimento é conferida no servidor, com limite de tentativas.
+      final ok = await _client.rpc('app_redefinir_senha', params: {
+        'p_matricula': matricula,
+        'p_empresa': empresa,
+        'p_data_nascimento': dataNascimento,
+        'p_nova_senha_hash': _hash(novaSenha),
+      });
+      return ok == true;
     } catch (e, st) {
       debugPrint('resetarSenhaEsquecida ERRO matricula=$matricula empresa=$empresa: $e');
       ErrorReporter.report(e, st, contexto: 'Resetar senha esquecida');
@@ -968,8 +996,7 @@ class ApiService {
 
   Future<ColaboradorModel?> buscarSupervisor(int supervisorId) async {
     final data = await _client
-        .from('colaboradores')
-        .select()
+        .from('colaboradores').select(kColabCols)
         .eq('id', supervisorId)
         .maybeSingle();
     if (data == null) return null;
@@ -986,8 +1013,7 @@ class ApiService {
     if (meuSetor == null || meuSetor.isEmpty) return [];
 
     final data = await _client
-        .from('colaboradores')
-        .select()
+        .from('colaboradores').select(kColabCols)
         .eq('setor', meuSetor)
         .eq('demitido', false)
         .neq('id', colaboradorAtual!.id) // exclui o próprio usuário
@@ -1064,8 +1090,8 @@ class ApiService {
   }
 
   /// Comunicados em pop-up que devem aparecer agora para o colaborador: no
-  /// perÃ­odo (hoje entre popup_inicio e popup_fim), destinatÃ¡rio compatÃ­vel e
-  /// ainda sem "nÃ£o mostrar novamente". Do mais recente ao mais antigo.
+  /// período (hoje entre popup_inicio e popup_fim), destinatário compatível e
+  /// ainda sem "não mostrar novamente". Do mais recente ao mais antigo.
   Future<List<Map<String, dynamic>>> buscarPopupsComunicado() async {
     final colab = colaboradorAtual;
     if (colab == null) return [];
@@ -1075,6 +1101,7 @@ class ApiService {
     final data = await _client
         .from('comunicados')
         .select()
+        .neq('ativo', false)
         .eq('popup_ativo', true)
         .lte('popup_inicio', hoje)
         .gte('popup_fim', hoje)
@@ -1094,7 +1121,7 @@ class ApiService {
     return visiveis.where((m) => !ids.contains((m['id'] as num).toInt())).toList();
   }
 
-  /// "NÃ£o mostrar novamente": o pop-up nÃ£o aparece mais para este colaborador.
+  /// "Não mostrar novamente": o pop-up não aparece mais para este colaborador.
   Future<void> dispensarPopupComunicado(int comunicadoId) async {
     final colab = colaboradorAtual;
     if (colab == null) return;
@@ -1107,7 +1134,8 @@ class ApiService {
     final data = await _client
         .from('comunicados')
         .select()
-        .neq('exibir_no_feed', false) // 'sÃ³ pop-up' nÃ£o entra na lista
+        .neq('ativo', false)
+        .neq('exibir_no_feed', false) // 'só pop-up' não entra na lista
         .order('criado_em', ascending: false);
 
     final filtrados = await _filtrarDestinatarios(
@@ -1122,7 +1150,8 @@ class ApiService {
     final data = await _client
         .from('comunicados')
         .select()
-        .neq('exibir_no_feed', false) // 'sÃ³ pop-up' nÃ£o entra na lista
+        .neq('ativo', false)
+        .neq('exibir_no_feed', false) // 'só pop-up' não entra na lista
         .order('criado_em', ascending: false);
 
     final filtrados = await _filtrarDestinatarios(
@@ -1144,18 +1173,15 @@ class ApiService {
     final empresa = colaboradorAtual?.empresa;
     if (matricula == null || empresa == null) return false;
 
-    // Verifica senha atual
-    final ok = await validarLogin(
-        matricula: matricula, empresa: empresa, senha: senhaAtual);
-    if (!ok) return false;
-
     try {
-      await _client
-          .from('usuarios_auth')
-          .update({'senha_hash': _hash(novaSenha)})
-          .eq('matricula', matricula)
-          .eq('empresa', empresa);
-      return true;
+      // A senha atual é conferida e a nova gravada no servidor.
+      final ok = await _client.rpc('app_alterar_senha', params: {
+        'p_matricula': matricula,
+        'p_empresa': empresa,
+        'p_senha_atual_hash': _hash(senhaAtual),
+        'p_nova_senha_hash': _hash(novaSenha),
+      });
+      return ok == true;
     } catch (_) {
       return false;
     }
@@ -1330,8 +1356,7 @@ class ApiService {
     if (!incluirDemitidos) return ativos;
 
     var demitidos = List<Map<String, dynamic>>.from(await _client
-        .from('colaboradores')
-        .select()
+        .from('colaboradores').select(kColabCols)
         .inFilter('setor', setores)
         .eq('demitido', true)
         .not('cargo', 'ilike', 'PRESTADOR%') as List);
@@ -1363,8 +1388,7 @@ class ApiService {
       {bool apenasLiderDireto = false, String? funcionalidade}) async {
     if (responsavelId == null) {
       final data = await _client
-          .from('colaboradores')
-          .select()
+          .from('colaboradores').select(kColabCols)
           .inFilter('setor', setores)
           .eq('demitido', false)
           .order('nome');
@@ -1382,8 +1406,7 @@ class ApiService {
 
     if (idsPermitidos.isNotEmpty) {
       final data = await _client
-          .from('colaboradores')
-          .select()
+          .from('colaboradores').select(kColabCols)
           .inFilter('id', idsPermitidos.toList())
           .eq('demitido', false);
       for (final c in (data as List)) {
@@ -1392,8 +1415,7 @@ class ApiService {
     }
     if (setoresSemHierarquia.isNotEmpty) {
       final data = await _client
-          .from('colaboradores')
-          .select()
+          .from('colaboradores').select(kColabCols)
           .inFilter('setor', setoresSemHierarquia)
           .eq('demitido', false);
       for (final c in (data as List)) {
@@ -1418,13 +1440,24 @@ class ApiService {
   Future<({Set<String> setoresComHierarquia, Set<int> meus})>
       _vinculosDoResponsavel(List<String> setores, int? responsavelId,
           {bool apenasLiderDireto = false, String? funcionalidade}) async {
-    final hierarquia = await _client
-        .from('colaborador_hierarquia')
-        .select('setor, colaborador_id, responsavel_id, nivel')
-        .inFilter('setor', setores);
+    // Paginado: o Supabase devolve no máximo 1000 linhas por consulta e quem
+    // lidera muitos setores passa disso — sem paginar, o final era cortado.
+    final hierarquia = <Map<String, dynamic>>[];
+    for (var de = 0;; de += 1000) {
+      final pagina = await _client
+          .from('colaborador_hierarquia')
+          .select('setor, colaborador_id, responsavel_id, nivel')
+          .inFilter('setor', setores)
+          .order('colaborador_id')
+          .order('responsavel_id')
+          .range(de, de + 999) as List;
+      hierarquia.addAll(pagina.cast<Map<String, dynamic>>());
+      if (pagina.length < 1000) break;
+    }
     final setoresComHierarquia = <String>{};
     final meus = <int>{};
     final lideresDiretos = <int, ({int rank, int responsavel})>{};
+    final filhosDe = <int, Set<int>>{};
     final bloqueados = (apenasLiderDireto && funcionalidade != null)
         ? await _colaboradoresComFuncionalidadeBloqueada(funcionalidade)
         : <int>{};
@@ -1443,8 +1476,25 @@ class ApiService {
             (rank == atual.rank && resp < atual.responsavel)) {
           lideresDiretos[colabId] = (rank: rank, responsavel: resp);
         }
-      } else if (h['responsavel_id'] == responsavelId) {
-        meus.add(h['colaborador_id'] as int);
+      } else {
+        filhosDe
+            .putIfAbsent(h['responsavel_id'] as int, () => <int>{})
+            .add(h['colaborador_id'] as int);
+      }
+    }
+    // Visão completa: tudo que está abaixo, em cadeia (liderados dos líderes
+    // do supervisor também entram), mesmo sem a linha direta supervisor→pessoa.
+    if (!apenasLiderDireto && responsavelId != null) {
+      final visitados = <int>{responsavelId};
+      final fila = <int>[responsavelId];
+      while (fila.isNotEmpty) {
+        final atual = fila.removeLast();
+        for (final f in filhosDe[atual] ?? const <int>{}) {
+          if (visitados.add(f)) {
+            meus.add(f);
+            fila.add(f);
+          }
+        }
       }
     }
     if (apenasLiderDireto) {
@@ -1467,11 +1517,12 @@ class ApiService {
   /// IDs da equipe sob [responsavelId] nesses setores, no modelo de líder
   /// direto. `null` = sem filtro.
   Future<Set<int>?> _idsEquipeDoResponsavel(
-      List<String> setores, int? responsavelId, String funcionalidade) async {
+      List<String> setores, int? responsavelId, String funcionalidade,
+      {bool apenasDireto = false}) async {
     if (responsavelId == null) return null;
     final equipe = await buscarEquipeGestorMultiSetor(setores,
         responsavelId: responsavelId,
-        apenasLiderDireto: true,
+        apenasLiderDireto: apenasDireto,
         funcionalidade: funcionalidade);
     return equipe.map((c) => c['id'] as int).toSet();
   }
@@ -2046,14 +2097,11 @@ class ApiService {
 
   /// Acompanhamento da admissão de um candidato aprovado
   Future<Map<String, dynamic>?> buscarStatusAdmissao(int candidaturaId) async {
+    // A tabela de admissões (RG, PIS, banco...) é restrita à equipe de admissão: quem
+    // acompanha a candidatura recebe só estes campos, pelo servidor.
     final data = await _client
-        .from('admissoes')
-        .select(
-          'status, cargo_admitido, setor_admitido, data_inicio, salario_acordado',
-        )
-        .eq('candidatura_id', candidaturaId)
-        .maybeSingle();
-    return data;
+        .rpc('app_status_admissao', params: {'p_candidatura_id': candidaturaId});
+    return data == null ? null : Map<String, dynamic>.from(data as Map);
   }
 
   // ─── Lojinha ──────────────────────────────────────────────────────────────────
@@ -2213,7 +2261,27 @@ class ApiService {
     final hoje = DateTime(agora.year, agora.month, agora.day);
     final config = await buscarConfigGeralMassoterapia();
     final janelaDias = config['janela_dias'] as int? ?? 14;
-    final periodo = _periodoCicloMassoterapia(hoje, janelaDias);
+    var periodo = _periodoCicloMassoterapia(hoje, janelaDias);
+    var janelaPorAbertura = false;
+    // Abertura por dia e hora: o colaborador vê só a janela aberta pelo
+    // servidor (ex.: toda quinta abre a próxima semana, visível até a
+    // quinta seguinte, com as vagas consumidas).
+    if (config['abertura_dia_semana'] != null) {
+      try {
+        final r = await _client.rpc('massoterapia_periodo_aberto');
+        // Regra recém-ativada e ainda sem a 1ª abertura: nada para marcar.
+        if (r is Map && r['aguardando'] == true) return <String>[];
+        if (r is Map && r['ativo'] == true) {
+          janelaPorAbertura = true;
+          final i = DateTime.parse(r['inicio'].toString());
+          final f = DateTime.parse(r['fim'].toString());
+          periodo = (
+            inicio: DateTime(i.year, i.month, i.day),
+            fim: DateTime(f.year, f.month, f.day),
+          );
+        }
+      } catch (_) {/* sem abertura: cai no período do calendário */}
+    }
 
     // Setor em grupo universal: os dias vêm do grupo (RPC), não de
     // filial/segmento/setor. Setor sem grupo não tem dias de massoterapia.
@@ -2260,7 +2328,39 @@ class ApiService {
         dias.add(str);
       }
     }
+    // Com abertura por dia/hora: acabou a última sessão (17:00) do último dia
+    // liberado para o grupo, a semana some até a próxima abertura.
+    if (janelaPorAbertura && dias.isNotEmpty) {
+      final u = DateTime.parse(dias.last);
+      final fimUltimoDia = DateTime.utc(u.year, u.month, u.day, 17);
+      if (!agora.isBefore(fimUltimoDia)) return <String>[];
+    }
     return dias;
+  }
+
+  /// Quando abrem as marcações da massoterapia (null se não há abertura por
+  /// dia/hora configurada ou a informação não está disponível).
+  Future<DateTime?> proximaAberturaMassoterapia() async {
+    try {
+      final r = await _client.rpc('massoterapia_periodo_aberto');
+      final p = r is Map ? r['proxima_abertura'] : null;
+      return p == null ? null : DateTime.tryParse(p.toString());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// O colaborador tem massoterapia se o SETOR dele está num grupo ativo com
+  /// ao menos um dia liberado. A regra antiga por filial não vale mais.
+  Future<bool> setorTemMassoterapia(String? setor) async {
+    if (setor == null || setor.isEmpty) return false;
+    try {
+      final r = await _client
+          .rpc('massoterapia_dias_do_setor', params: {'p_setor': setor});
+      return r is List && r.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Últimas faltas (não veio) do colaborador logado, com a situação da
@@ -2353,8 +2453,9 @@ class ApiService {
       );
     }
     try {
+      // RPC do colaborador: respeita a abertura (só dias da janela aberta).
       final res = await _client.rpc(
-        'agendar_massoterapia_com_limite',
+        'agendar_massoterapia_colaborador',
         params: {
           'p_colaborador_id': colaborador.id,
           'p_data': data,
@@ -2729,15 +2830,40 @@ class ApiService {
     return lista;
   }
 
-  /// "Minha Equipe": coordenador pra cima vê toda a equipe abaixo; supervisor,
-  /// encarregado e líder só a equipe direta.
+  /// "Minha Equipe": toda liderança (de gerente geral a líder) vê tudo que
+  /// está abaixo dela, em cadeia.
   Future<List<ColaboradorModel>> buscarMinhaEquipeVisao() async {
-    final id = colaboradorAtual?.id;
-    final veTudo = id == null ? true : await veTodaEquipeAbaixo(id);
-    return buscarMinhaEquipe(
-      apenasLiderDireto: !veTudo,
-      funcionalidade: 'minha_equipe_gestor',
-    );
+    final equipe = await buscarMinhaEquipe(funcionalidade: 'minha_equipe_gestor');
+    // A data de nascimento fica numa tabela privada: o líder recebe a da equipe dele.
+    final nasc = await carregarNascimentos([for (final c in equipe) c.id]);
+    return [for (final c in equipe) c.comNascimento(nasc[c.id])];
+  }
+
+  /// Datas de nascimento (id do colaborador -> 'AAAA-MM-DD'). O servidor só
+  /// devolve a do próprio, as da equipe (líder) e, para RH/DP/admin, as de qualquer um.
+  Future<Map<int, String>> carregarNascimentos(List<int> ids) async {
+    if (ids.isEmpty) return {};
+    try {
+      final res = await _client.rpc('app_nascimento_de', params: {'p_ids': ids});
+      return {
+        for (final r in List<Map<String, dynamic>>.from(res as List))
+          (r['id'] as num).toInt(): '${r['data_nascimento']}',
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Lideranças cadastradas (setor_hierarquia) dos setores informados — usado
+  /// em "Lideranças abaixo de você" na Minha Equipe agrupada por setor.
+  Future<List<Map<String, dynamic>>> listarHierarquiaDosSetores(
+      List<String> setores) async {
+    if (setores.isEmpty) return [];
+    final res = await _client
+        .from('setor_hierarquia')
+        .select('setor, nivel, colaborador_id, colaboradores(id, nome)')
+        .inFilter('setor', setores);
+    return List<Map<String, dynamic>>.from(res as List);
   }
 
   /// Hierarquia já resolvida de UM colaborador (nível + nome do responsável)
@@ -2758,10 +2884,16 @@ class ApiService {
       int colaboradorId) async {
     final res = await _client
         .from('colaboradores')
-        .select('email, horario_trabalho')
+        .select('horario_trabalho')
         .eq('id', colaboradorId)
         .maybeSingle();
-    return res == null ? null : Map<String, dynamic>.from(res);
+    if (res == null) return null;
+    final mapa = Map<String, dynamic>.from(res);
+    try {
+      final r = await _client.rpc('app_contato_de', params: {'p_ids': [colaboradorId]}) as List;
+      if (r.isNotEmpty) mapa['email'] = r.first['email'];
+    } catch (_) {}
+    return mapa;
   }
 
   /// Exames agendados pelo SESMT pra equipe do gestor, ainda aguardando
@@ -2892,17 +3024,61 @@ class ApiService {
   /// regra do tipo 'geral' — sem isso, fica só consulta (ver histórico),
   /// sem catálogo pra comprar. [branch] é `ColaboradorModel.branch`. Regra
   /// 'geral' também respeita dia/horário, igual as de exclusivo.
-  Future<bool> lojinhaLiberadaParaFilial(String? branch) async {
-    if (branch == null || branch.isEmpty) return false;
-    final data = await _client
-        .from('lojinha_regras')
-        .select('filiais, dias_semana, hora_inicio, hora_fim, horarios_dia')
-        .eq('tipo', 'geral');
+  ///
+  /// Com [colaboradorId], a regra também pode liberar a PESSOA (além da filial):
+  /// quem está listado em alguma regra segue só as regras em que foi incluído,
+  /// e a filial de origem dele deixa de valer. Regra só de colaboradores (com
+  /// `colaboradores` e sem `filiais`) não vale para ninguém por filial.
+  /// Situação do colaborador na carência da Lojinha (função do banco, a mesma
+  /// que a função de pedido usa): {bloqueado, dias, dias_restantes,
+  /// efetivacao, recontratado}. Falha = sem bloqueio.
+  Future<Map<String, dynamic>> carenciaLojinhaDoColaborador(
+      int colaboradorId) async {
+    try {
+      final r = await _client
+          .rpc('lojinha_carencia', params: {'p_colaborador_id': colaboradorId});
+      return r is Map
+          ? Map<String, dynamic>.from(r)
+          : {'bloqueado': false, 'dias_restantes': 0};
+    } catch (_) {
+      return {'bloqueado': false, 'dias_restantes': 0};
+    }
+  }
+
+  Future<bool> lojinhaLiberadaParaFilial(String? branch,
+      {int? colaboradorId}) async {
+    List<Map<String, dynamic>> regras;
+    try {
+      regras = List<Map<String, dynamic>>.from(await _client
+          .from('lojinha_regras')
+          .select(
+              'filiais, dias_semana, hora_inicio, hora_fim, horarios_dia, colaboradores')
+          .eq('tipo', 'geral') as List);
+    } catch (_) {
+      // Coluna `colaboradores` ainda não existe (migration pendente): segue só
+      // por filial, como era antes.
+      regras = List<Map<String, dynamic>>.from(await _client
+          .from('lojinha_regras')
+          .select('filiais, dias_semana, hora_inicio, hora_fim, horarios_dia')
+          .eq('tipo', 'geral') as List);
+    }
     final agora = DateTime.now();
-    for (final r in data as List) {
+    bool colabNaRegra(Map<String, dynamic> r) =>
+        colaboradorId != null &&
+        ((r['colaboradores'] as List?) ?? const [])
+            .any((e) => (e as num).toInt() == colaboradorId);
+
+    final dele = regras.where(colabNaRegra).toList();
+    if (dele.isNotEmpty) {
+      return dele.any((r) => _regraGeralDisponivelAgora(r, agora));
+    }
+    if (branch == null || branch.isEmpty) return false;
+    for (final r in regras) {
+      final colabs = (r['colaboradores'] as List?) ?? const [];
       final filiais = (r['filiais'] as List?)?.cast<String>() ?? [];
+      if (colabs.isNotEmpty && filiais.isEmpty) continue; // só de colaboradores
       if (filiais.isNotEmpty && !filiais.contains(branch)) continue;
-      if (_regraGeralDisponivelAgora(r as Map<String, dynamic>, agora)) return true;
+      if (_regraGeralDisponivelAgora(r, agora)) return true;
     }
     return false;
   }
@@ -2930,6 +3106,23 @@ class ApiService {
     final horaFim = regra['hora_fim'] as String?;
     if (horaInicio == null || horaFim == null) return true;
     return horaAgora.compareTo(horaInicio) >= 0 && horaAgora.compareTo(horaFim) <= 0;
+  }
+
+  /// Título e texto (configurados no painel, tela Fila de integração) mostrados quando NENHUMA parte do pedido da
+  /// Lojinha foi realizada. Ficam em textos_portal; sem registro, null (vale o texto padrão do app).
+  Future<({String? titulo, String? texto})> mensagemErroPedidoLojinha() async {
+    final r = await _client
+        .from('textos_portal')
+        .select('tag, texto')
+        .inFilter('tag', ['lojinha_erro_pedido_titulo', 'lojinha_erro_pedido_texto']);
+    String? t, x;
+    for (final e in r as List) {
+      final v = (e['texto'] as String?)?.trim();
+      if (v == null || v.isEmpty) continue;
+      if (e['tag'] == 'lojinha_erro_pedido_titulo') t = v;
+      if (e['tag'] == 'lojinha_erro_pedido_texto') x = v;
+    }
+    return (titulo: t, texto: x);
   }
 
   Future<Map<String, dynamic>> buscarConfigLojinha() async {
@@ -3047,14 +3240,89 @@ class ApiService {
   /// O limite disponível já desconta as compras exclusivas do ciclo (dia 21
   /// a dia 20), que o SAP não enxerga.
   // ── Pré-carga da Lojinha ────────────────────────────────────────────────
-  // Ao entrar no app, os dados do funcionário (SAP + compras exclusivas) são
-  // buscados em segundo plano. A PRIMEIRA abertura da Lojinha dentro de ~45 s
-  // usa o resultado pronto (uma única vez); depois tudo volta a ser buscado ao
-  // vivo, então limite/saldo nunca ficam desatualizados após uma compra.
+  // Assim que o colaborador entra no app, os dados do funcionário (SAP +
+  // compras exclusivas) são buscados em segundo plano. A PRIMEIRA abertura da
+  // Lojinha dentro de 3 min usa o resultado pronto (uma única vez) — ou espera
+  // a busca que já está em andamento, em vez de começar outra. Depois disso
+  // tudo volta a ser buscado ao vivo, então limite/saldo nunca ficam
+  // desatualizados após uma compra.
+  static const _validadeAquecimentoLojinha = Duration(minutes: 3);
+  // Cache completo (limites + pedidos do SAP): vale 1 h, ou até uma compra.
+  static const _validadeCacheLojinha = Duration(hours: 1);
+  LojinhaFuncionarioModel? _funcCompleto;
+  String? _funcCompletoCpf;
+  DateTime? _funcCompletoEm;
+
+  /// Soma 1 a cada compra concluída.
+  static int lojinhaVersaoCompras = 0;
+
+  static const _kBloqueioLojinha = 'lojinha_bloqueio_dia';
+
+  static String _hojeBloqueio() {
+    final d = DateTime.now();
+    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  }
+
+  /// O servidor/SAP recusou por limite ou duplicata: bloqueia o Novo Pedido e
+  /// lembra disso até o fim do dia (sobrevive a recarregar a página/app).
+  Future<void> _marcarBloqueioLojinha(String? matricula) async {
+    lojinhaBloqueio.value = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+          _kBloqueioLojinha, '${matricula ?? ''}|${_hojeBloqueio()}');
+    } catch (_) {}
+  }
+
+  Future<void> _limparBloqueioLojinha() async {
+    lojinhaBloqueio.value = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kBloqueioLojinha);
+    } catch (_) {}
+  }
+
+  /// Ao abrir a Lojinha: reaplica o bloqueio de hoje, se houve, para esta pessoa.
+  /// Pergunta ao servidor se esta pessoa já pediu nas duas organizações de
+  /// vendas no período (vale para qualquer aparelho). Se sim, bloqueia o Novo
+  /// Pedido e lembra até o fim do dia.
+  Future<void> consultarBloqueioLojinhaServidor() async {
+    final colab = colaboradorAtual;
+    if (colab == null) return;
+    try {
+      final res = await _client.functions.invoke('lojinha-pedido',
+          body: {'acao': 'bloqueio', 'colaborador_id': colab.id});
+      final d = res.data;
+      if (d is Map && d['bloqueada'] == true) {
+        await _marcarBloqueioLojinha(colab.matricula);
+      } else if (d is Map && d['bloqueada'] == false) {
+        // O servidor liberou (ex.: o DP cancelou o pedido com erro): tira a marca guardada no aparelho.
+        await _limparBloqueioLojinha();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> restaurarBloqueioLojinha(String? matricula) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      lojinhaBloqueio.value =
+          prefs.getString(_kBloqueioLojinha) == '${matricula ?? ''}|${_hojeBloqueio()}';
+    } catch (_) {}
+  }
+
+  void invalidarCacheLojinha() {
+    _funcCompleto = null;
+    _funcCompletoCpf = null;
+    _funcCompletoEm = null;
+  }
+
   LojinhaFuncionarioModel? _funcionarioAquecido;
   String? _funcionarioAquecidoCpf;
   DateTime? _funcionarioAquecidoEm;
   DateTime? _ultimoAquecimentoLojinha;
+  Future<LojinhaFuncionarioModel?>? _funcionarioEmAndamento;
+  String? _funcionarioEmAndamentoCpf;
+  bool _descartarAquecimento = false;
 
   /// Aquece os dados da Lojinha em segundo plano (chamado ao entrar no app).
   /// Só busca se a Lojinha estiver liberada para a filial do colaborador.
@@ -3062,39 +3330,91 @@ class ApiService {
     final col = colaboradorAtual;
     final cpf = col?.cpf?.replaceAll(RegExp(r'\D'), '');
     if (col == null || cpf == null || cpf.isEmpty) return;
+    if (_funcionarioEmAndamento != null) return;
     final agora = DateTime.now();
     final ult = _ultimoAquecimentoLojinha;
     if (ult != null && agora.difference(ult) < const Duration(minutes: 2)) return;
     _ultimoAquecimentoLojinha = agora;
     final liberada = await lojinhaLiberadaParaFilial(
       chaveFilialCardapio(empresa: col.empresa, branch: col.branch),
+      colaboradorId: col.id,
     );
-    if (!liberada) return;
-    final dados = await _consultarDadosFuncionarioLojinha();
-    if (dados == null) return;
+    if (!liberada || _funcionarioEmAndamento != null) return;
+    _descartarAquecimento = false;
+    final busca = _consultarDadosFuncionarioLojinha(comPedidos: false);
+    _funcionarioEmAndamento = busca;
+    _funcionarioEmAndamentoCpf = cpf;
+    LojinhaFuncionarioModel? dados;
+    try {
+      dados = await busca;
+    } finally {
+      _funcionarioEmAndamento = null;
+      _funcionarioEmAndamentoCpf = null;
+    }
+    // Se a Lojinha já aproveitou esta busca enquanto ela rodava, não guarda.
+    if (dados == null || _descartarAquecimento) return;
     _funcionarioAquecido = dados;
     _funcionarioAquecidoCpf = cpf;
     _funcionarioAquecidoEm = DateTime.now();
   }
 
-  Future<LojinhaFuncionarioModel?> buscarDadosFuncionarioLojinha() async {
+  /// Com [comPedidos] = false vem só limites e bloqueio (rápido — abre a
+  /// Lojinha) mais as compras exclusivas; com true (padrão) vem também a
+  /// lista de pedidos do SAP dos últimos 90 dias (lenta). [forcarAtualizar]
+  /// ignora o resultado pré-carregado (use depois de uma compra).
+  Future<LojinhaFuncionarioModel?> buscarDadosFuncionarioLojinha(
+      {bool comPedidos = true, bool forcarAtualizar = false}) async {
     final cpf = colaboradorAtual?.cpf?.replaceAll(RegExp(r'\D'), '');
     if (cpf == null || cpf.isEmpty) return null;
+    if (!forcarAtualizar) {
+      final c = _funcCompleto;
+      final em = _funcCompletoEm;
+      if (c != null &&
+          _funcCompletoCpf == cpf &&
+          em != null &&
+          DateTime.now().difference(em) < _validadeCacheLojinha) {
+        return c;
+      }
+    }
+    if (comPedidos || forcarAtualizar) {
+      // A pré-carga só guarda a versão leve e vale uma única vez.
+      _funcionarioAquecido = null;
+      _funcionarioAquecidoCpf = null;
+      _funcionarioAquecidoEm = null;
+      final r = await _consultarDadosFuncionarioLojinha(comPedidos: comPedidos);
+      if (comPedidos && r != null) {
+        _funcCompleto = r;
+        _funcCompletoCpf = cpf;
+        _funcCompletoEm = DateTime.now();
+      } else if (forcarAtualizar) {
+        invalidarCacheLojinha();
+      }
+      return r;
+    }
+    // Busca de aquecimento ainda em andamento: espera por ela (já começou).
+    final andando = _funcionarioEmAndamento;
+    if (andando != null && _funcionarioEmAndamentoCpf == cpf) {
+      _descartarAquecimento = true;
+      final r = await andando;
+      if (r != null) return r;
+      return _consultarDadosFuncionarioLojinha();
+    }
     final pronto = _funcionarioAquecido;
     final em = _funcionarioAquecidoEm;
     final usavel = pronto != null &&
         _funcionarioAquecidoCpf == cpf &&
         em != null &&
-        DateTime.now().difference(em) < const Duration(seconds: 45);
+        DateTime.now().difference(em) < _validadeAquecimentoLojinha;
     // Uso único: qualquer chamada seguinte consulta o SAP de novo.
     _funcionarioAquecido = null;
     _funcionarioAquecidoCpf = null;
     _funcionarioAquecidoEm = null;
     if (usavel) return pronto;
-    return _consultarDadosFuncionarioLojinha();
+    return _consultarDadosFuncionarioLojinha(comPedidos: false);
   }
 
-  Future<LojinhaFuncionarioModel?> _consultarDadosFuncionarioLojinha() async {
+  Future<LojinhaFuncionarioModel?> _consultarDadosFuncionarioLojinha(
+      {bool comPedidos = true}) async {
     final cpf = colaboradorAtual?.cpf?.replaceAll(RegExp(r'\D'), '');
     if (cpf == null || cpf.isEmpty) return null;
 
@@ -3102,7 +3422,7 @@ class ApiService {
       final res = await _client.functions.invoke(
         'lojinha-funcionario',
         method: HttpMethod.get,
-        queryParameters: {'cpf': cpf},
+        queryParameters: {'cpf': cpf, if (!comPedidos) 'pedidos': 'N'},
       );
       final map = res.data as Map<String, dynamic>;
       if (map['ok'] != true) return null;
@@ -3129,8 +3449,8 @@ class ApiService {
         descontoCiclo += ((c['preco'] as num?)?.toDouble() ?? 0) *
             ((c['quantidade'] as num?)?.toInt() ?? 0);
       }
-      final limiteDispAjustado =
-          (dados.limiteDisp - descontoCiclo).clamp(0.0, double.infinity).toDouble();
+      // Sem clamp: limite negativo precisa continuar negativo (bloqueia a compra).
+      final limiteDispAjustado = dados.limiteDisp - descontoCiclo;
 
       return LojinhaFuncionarioModel(
         limiteTotal: dados.limiteTotal,
@@ -3314,6 +3634,7 @@ class ApiService {
   adicionarAoCarrinho({
     required String material,
     required int quantidade,
+    String? centro,
   }) async {
     final colaborador = colaboradorAtual!;
     try {
@@ -3323,6 +3644,7 @@ class ApiService {
           'colaborador_id': colaborador.id,
           'material': material,
           'quantidade': quantidade,
+          if (centro != null && centro.isNotEmpty) 'centro': centro,
         },
       );
       final data = res.data as Map<String, dynamic>;
@@ -3363,6 +3685,191 @@ class ApiService {
         .toList();
   }
 
+  // ── Pedido da Lojinha à prova de queda ─────────────────────────────────────
+  // Cada tentativa de pedido tem uma chave. Reenvios (retry automático ou volta
+  // depois de uma queda) com a MESMA chave não criam outro pedido: o servidor
+  // devolve o resultado do primeiro. A chave fica no aparelho até o fluxo
+  // terminar, para a pessoa ver o que aconteceu ao voltar.
+
+  /// Vira true quando o servidor/SAP recusa por limite ou duplicata, para a
+  /// tela bloquear o "Novo Pedido".
+  static final ValueNotifier<bool> lojinhaBloqueio = ValueNotifier(false);
+  static bool get lojinhaBloqueadaPeloServidor => lojinhaBloqueio.value;
+  static const _kPedidoPendente = 'lojinha_pedido_pendente';
+
+  String _novaChavePedido() =>
+      '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${Random().nextInt(1 << 30).toRadixString(36)}';
+
+  Future<String> _chavePedidoLojinha(String assinatura) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kPedidoPendente);
+      if (raw != null) {
+        final m = jsonDecode(raw) as Map<String, dynamic>;
+        final idade = DateTime.now().millisecondsSinceEpoch - (m['ts'] as int);
+        if (m['assinatura'] == assinatura && idade < 15 * 60 * 1000) {
+          return m['chave'] as String;
+        }
+      }
+      final chave = _novaChavePedido();
+      await prefs.setString(
+          _kPedidoPendente,
+          jsonEncode({
+            'chave': chave,
+            'assinatura': assinatura,
+            'ts': DateTime.now().millisecondsSinceEpoch,
+          }));
+      return chave;
+    } catch (_) {
+      return _novaChavePedido();
+    }
+  }
+
+  Future<void> _limparPedidoPendente() async {
+    try {
+      (await SharedPreferences.getInstance()).remove(_kPedidoPendente);
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>?> _statusPedidoLojinha(String chave) async {
+    try {
+      final res = await _client.functions.invoke('lojinha-pedido',
+          body: {'acao': 'status', 'chave_idempotencia': chave});
+      final d = res.data;
+      return d is Map ? Map<String, dynamic>.from(d) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Espera o servidor terminar um pedido que ainda estava processando.
+  Future<Map<String, dynamic>?> _aguardarPedidoLojinha(String chave,
+      {int tentativas = 15}) async {
+    for (var i = 0; i < tentativas; i++) {
+      final st = await _statusPedidoLojinha(chave);
+      if (st != null) {
+        if (st['encontrado'] != true) return null;
+        if (st['status'] == 'concluido' && st['resposta'] is Map) {
+          return Map<String, dynamic>.from(st['resposta'] as Map);
+        }
+      }
+      await Future.delayed(const Duration(seconds: 4));
+    }
+    return null;
+  }
+
+  /// Envia o pedido com até 3 tentativas (mesma chave). Se nenhuma resposta
+  /// chegar, ainda pergunta ao servidor se o pedido foi concluído.
+  Future<Map<String, dynamic>> _enviarPedidoIdempotente(
+      Map<String, dynamic> body, String chave) async {
+    body['chave_idempotencia'] = chave;
+    Object? ultimoErro;
+    for (var t = 0; t < 3; t++) {
+      try {
+        final res = await _client.functions.invoke('lojinha-pedido', body: body);
+        final data = res.data;
+        if (data is! Map) throw Exception('resposta vazia');
+        final m = Map<String, dynamic>.from(data);
+        if (m['em_andamento'] == true) {
+          final r = await _aguardarPedidoLojinha(chave);
+          if (r != null) return {...r, 'repetido': false};
+        } else {
+          // Resposta de uma tentativa anterior DESTA chamada: os passos
+          // pós-pedido ainda não rodaram, então não é "repetido".
+          if (t > 0 && m['repetido'] == true) m['repetido'] = false;
+          return m;
+        }
+      } catch (e) {
+        ultimoErro = e;
+      }
+      await Future.delayed(Duration(seconds: 2 * (t + 1)));
+    }
+    final r = await _aguardarPedidoLojinha(chave, tentativas: 3);
+    if (r != null) return {...r, 'repetido': false};
+    throw ultimoErro ?? Exception('O pedido não obteve resposta.');
+  }
+
+  // ── Fila de integração com o SAP ────────────────────────────────────────────
+  /// true quando o último pedido foi para a fila (não há número de pedido ainda).
+  static bool ultimoPedidoEmFila = false;
+
+  /// Tenta colocar o pedido na fila. Retorna null se a fila estiver desligada
+  /// (o chamador segue pelo caminho antigo, síncrono).
+  Future<Map<String, dynamic>?> _tentarEnfileirar(
+      Map<String, dynamic> body, String chave) async {
+    body['acao'] = 'enfileirar';
+    body['chave_idempotencia'] = chave;
+    Object? ultimoErro;
+    for (var t = 0; t < 3; t++) {
+      try {
+        final res = await _client.functions.invoke('lojinha-pedido', body: body);
+        final d = res.data;
+        if (d is! Map) throw Exception('resposta vazia');
+        final m = Map<String, dynamic>.from(d);
+        if (m['fila_desativada'] == true) return null;
+        return m;
+      } catch (e) {
+        ultimoErro = e;
+      }
+      await Future.delayed(Duration(seconds: 2 * (t + 1)));
+    }
+    throw ultimoErro ?? Exception('O pedido não obteve resposta.');
+  }
+
+  /// Pedidos da pessoa na fila (ativos, com erro, ou confirmados há pouco).
+  Future<List<Map<String, dynamic>>> minhaFilaLojinha(String? colaboradorId) async {
+    final id = '${colaboradorId ?? colaboradorAtual?.id ?? ''}';
+    if (id.isEmpty) return [];
+    final res = await _client.functions.invoke('lojinha-pedido',
+        body: {'acao': 'minha_fila', 'colaborador_id': id});
+    final d = res.data;
+    if (d is Map && d['itens'] is List) {
+      return [for (final e in d['itens'] as List) Map<String, dynamic>.from(e as Map)];
+    }
+    return [];
+  }
+
+  /// A pessoa marcou "Entendi" no aviso de pedido reenviado pelo DP e integrado.
+  Future<void> marcarFilaLojinhaVista(
+      String? colaboradorId, List<String> ids) async {
+    final id = '${colaboradorId ?? colaboradorAtual?.id ?? ''}';
+    if (id.isEmpty || ids.isEmpty) return;
+    try {
+      await _client.functions.invoke('lojinha-pedido',
+          body: {'acao': 'marcar_visto', 'colaborador_id': id, 'ids': ids});
+    } catch (_) {}
+  }
+
+  /// Ao abrir a Lojinha: se ficou um pedido "no ar" (queda, app fechado),
+  /// descobre o que aconteceu. Retorna null (nada pendente) ou
+  /// {'estado': 'enviado' | 'enviando' | 'incerto'}.
+  Future<Map<String, dynamic>?> verificarPedidoLojinhaPendente() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kPedidoPendente);
+      if (raw == null) return null;
+      final m = jsonDecode(raw) as Map<String, dynamic>;
+      final idade = DateTime.now().millisecondsSinceEpoch - (m['ts'] as int);
+      if (idade > 6 * 3600 * 1000) {
+        await prefs.remove(_kPedidoPendente);
+        return null;
+      }
+      final st = await _statusPedidoLojinha(m['chave'] as String);
+      if (st == null) return {'estado': 'incerto'};
+      if (st['encontrado'] != true) {
+        await prefs.remove(_kPedidoPendente);
+        return null;
+      }
+      if (st['status'] == 'concluido') {
+        await prefs.remove(_kPedidoPendente);
+        return {'estado': 'enviado'};
+      }
+      return {'estado': 'enviando'};
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Envia pedido via Edge Function — pode gerar múltiplos pedidos (um por centro).
   /// Itens exclusivos NÃO vão ao SAP: são registrados diretamente no Supabase.
   Future<({bool ok, String retorno, List<LojinhaPedidoCentroResult> pedidos})>
@@ -3378,24 +3885,55 @@ class ApiService {
     final itensExclusivos = itens.where((i) => i.produto.isExclusivo).toList();
 
     bool ok = true;
+    bool repetido = false; // pedido já concluído em outra sessão
     String retorno = '';
     List<LojinhaPedidoCentroResult> pedidos = [];
 
     try {
       // Itens regulares → SAP
       if (itensRegulares.isNotEmpty) {
-        final res = await _client.functions.invoke(
-          'lojinha-pedido',
-          body: {
+        final itensSap = itensRegulares.map((i) => i.toSapItem()).toList();
+        final chave = await _chavePedidoLojinha(
+            '${colaborador.id}|${jsonEncode(itensSap)}');
+        ultimoPedidoEmFila = false;
+        // Fila de integração (quando ligada): reserva o estoque agora e envia ao
+        // SAP em segundo plano. Desligada: segue pelo caminho síncrono.
+        final viaFila = await _tentarEnfileirar({
+          'colaborador_id': colaborador.id,
+          'matricula': colaborador.matricula,
+          'nome': colaborador.nome,
+          'cliente_sap': colaborador.clienteSap,
+          'datacriacao': datacriacao,
+          'itens': itensSap,
+          'exclusivos': [
+            for (final i in itensExclusivos)
+              {'material': i.produto.material, 'quantidade': i.quantidade},
+          ],
+        }, chave);
+        final Map<String, dynamic> data;
+        if (viaFila != null) {
+          data = viaFila;
+          if (data['ok'] == true) {
+            ultimoPedidoEmFila = true;
+            // Exclusivos e controle de limite ficam com o servidor.
+            repetido = true;
+            LojinhaFilaService.instance.iniciar('${colaborador.id}', true);
+            consultarBloqueioLojinhaServidor();
+          }
+        } else {
+          data = await _enviarPedidoIdempotente({
             'colaborador_id': colaborador.id,
             'cliente_sap': colaborador.clienteSap,
             'datacriacao': datacriacao,
-            'itens': itensRegulares.map((i) => i.toSapItem()).toList(),
-          },
-        );
-        final data = res.data as Map<String, dynamic>;
-        ok = data['ok'] as bool;
-        retorno = data['retorno'] as String;
+            'itens': itensSap,
+          }, chave);
+          repetido = data['repetido'] == true;
+        }
+        if (data['bloqueio'] == true) {
+          await _marcarBloqueioLojinha(colaborador.matricula);
+        }
+        ok = data['ok'] == true;
+        retorno = (data['retorno'] ?? '').toString();
         final pedidosRaw = data['pedidos'] as List? ?? [];
         pedidos = pedidosRaw
             .map(
@@ -3410,7 +3948,7 @@ class ApiService {
       // `comprar_exclusivo` debita o estoque e registra a compra numa única
       // transação atômica no banco — só registra se realmente havia
       // estoque suficiente (ver migrations/2026-07-04g_comprar_exclusivo_atomico.sql).
-      if (itensExclusivos.isNotEmpty && ok) {
+      if (itensExclusivos.isNotEmpty && ok && !repetido) {
         final matricula = colaborador.matricula;
         final colabNome = colaborador.nome;
         final semEstoque = <String>[];
@@ -3445,7 +3983,7 @@ class ApiService {
       }
 
       // Registra total em lojinha_compras (para controle de limite global)
-      if (ok) {
+      if (ok && !repetido) {
         final qtdTotal = itens.fold<int>(0, (s, i) => s + i.quantidade);
         final qtdExclusivo =
             itensExclusivos.fold<int>(0, (s, i) => s + i.quantidade);
@@ -3459,6 +3997,12 @@ class ApiService {
         });
       }
 
+      if (ok || pedidos.any((p) => p.ok)) {
+        // Compra feita: o cache de 1 h não vale mais.
+        invalidarCacheLojinha();
+        lojinhaVersaoCompras++;
+      }
+      await _limparPedidoPendente();
       return (ok: ok, retorno: retorno, pedidos: pedidos);
     } catch (e, st) {
       ErrorReporter.report(e, st, contexto: 'Finalizar pedido na lojinha');
@@ -3528,13 +4072,140 @@ class ApiService {
     String empresa,
   ) async {
     final data = await _client
-        .from('colaboradores')
-        .select()
+        .from('colaboradores').select(kColabCols)
         .eq('matricula', matricula)
         .eq('empresa', empresa)
         .maybeSingle();
     if (data == null) return null;
     return ColaboradorModel.fromJson(data);
+  }
+
+  // ── Atendimentos: assinatura do colaborador e foto (massoterapia/nutrição) ─
+  // tipo = 'massoterapia' | 'nutricao'. As regras (quem pode assinar, quem vê
+  // a foto) ficam no banco; ver migration 20261121130000.
+
+  String _tabelaAtendimento(String tipo) => tipo == 'nutricao'
+      ? 'nutricionista_agendamentos'
+      : 'massoterapia_agendamentos';
+
+  /// Meus atendimentos (os que agendei e, na massoterapia, os que fiz como
+  /// substituto), mais recentes primeiro.
+  Future<List<Map<String, dynamic>>> listarMeusAtendimentos(String tipo) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return [];
+    final ehMasso = tipo != 'nutricao';
+    final res = await _client
+        .from(_tabelaAtendimento(tipo))
+        .select(ehMasso
+            ? 'id, colaborador_id, data, horario, status, aguardando_assinatura, assinatura_url, substituto_colaborador_id, substituto_nome'
+            : 'id, colaborador_id, data, horario, status, aguardando_assinatura, assinatura_url')
+        .or(ehMasso
+            ? 'colaborador_id.eq.$meuId,substituto_colaborador_id.eq.$meuId'
+            : 'colaborador_id.eq.$meuId')
+        .order('data', ascending: false)
+        .order('horario', ascending: false)
+        .limit(60);
+    return List<Map<String, dynamic>>.from(res as List);
+  }
+
+  /// Quantos atendimentos estão esperando a MINHA assinatura (card do feed).
+  Future<List<Map<String, dynamic>>> listarAssinaturasPendentes() async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return [];
+    final out = <Map<String, dynamic>>[];
+    try {
+      final m = await _client
+          .from('massoterapia_agendamentos')
+          .select('id, data, horario')
+          .eq('aguardando_assinatura', true)
+          .or('colaborador_id.eq.$meuId,substituto_colaborador_id.eq.$meuId');
+      for (final r in (m as List)) {
+        out.add({...Map<String, dynamic>.from(r as Map), 'tipo': 'massoterapia'});
+      }
+      final n = await _client
+          .from('nutricionista_agendamentos')
+          .select('id, data, horario')
+          .eq('aguardando_assinatura', true)
+          .eq('colaborador_id', meuId);
+      for (final r in (n as List)) {
+        out.add({...Map<String, dynamic>.from(r as Map), 'tipo': 'nutricao'});
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  /// Colaborador assina no próprio celular: sobe a imagem e confirma no banco.
+  Future<void> assinarAtendimento({
+    required String tipo,
+    required int id,
+    required Uint8List bytes,
+  }) async {
+    final url = tipo == 'nutricao'
+        ? await uploadAssinaturaNutricionista(agendamentoId: id, bytes: bytes)
+        : await uploadAssinaturaMassoterapia(agendamentoId: id, bytes: bytes);
+    try {
+      await _client.rpc('atendimento_assinar',
+          params: {'p_tipo': tipo, 'p_id': id, 'p_assinatura_url': url});
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// Profissional pede a assinatura no app do colaborador.
+  Future<void> pedirAssinaturaAtendimento({
+    required String tipo,
+    required int id,
+    int? substitutoId,
+  }) async {
+    try {
+      await _client.rpc('atendimento_pedir_assinatura', params: {
+        'p_tipo': tipo,
+        'p_id': id,
+        if (substitutoId != null) 'p_substituto_id': substitutoId,
+      });
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  Future<void> cancelarPedidoAssinatura(
+      {required String tipo, required int id}) async {
+    try {
+      await _client.rpc('atendimento_cancelar_pedido',
+          params: {'p_tipo': tipo, 'p_id': id});
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// Foto do atendimento (só a equipe vê): bucket privado, guarda o caminho.
+  Future<void> enviarFotoAtendimento({
+    required String tipo,
+    required int id,
+    required Uint8List bytes,
+  }) async {
+    final path =
+        '$tipo/$id/${DateTime.now().millisecondsSinceEpoch}.jpg';
+    await _client.storage.from('fotos-atendimento').uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(contentType: 'image/jpeg', upsert: true),
+        );
+    await _client.from(_tabelaAtendimento(tipo)).update({
+      'foto_atendimento_path': path,
+      'foto_atendimento_em': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', id);
+  }
+
+  /// Link temporário da foto (a equipe abre pela tela de admin).
+  Future<String?> linkFotoAtendimento(String path) async {
+    try {
+      return await _client.storage
+          .from('fotos-atendimento')
+          .createSignedUrl(path, 600);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Faz upload da assinatura PNG no Storage e retorna a URL pública.
@@ -3555,7 +4226,7 @@ class ApiService {
             upsert: true,
           ),
         );
-    return _client.storage.from('assinaturas-massoterapia').getPublicUrl(path);
+    return await _client.storage.from('assinaturas-massoterapia').createSignedUrl(path, _kValidadeAnexo);
   }
 
   /// Login pelo CPF do fornecedor (massoterapeuta/nutricionista).
@@ -3565,15 +4236,18 @@ class ApiService {
     required String senha,
   }) async {
     final cpfLimpo = cpf.replaceAll(RegExp(r'[^0-9]'), '');
-    final senhaHash = _hash(senha);
-    final res = await _client
-        .from('usuarios_app')
-        .select()
-        .eq('cpf', cpfLimpo)
-        .eq('senha_hash', senhaHash)
-        .eq('ativo', true)
-        .maybeSingle();
-    return res;
+    // A senha é conferida no servidor (com limite de tentativas); o hash não
+    // volta para o aparelho.
+    final res = await _client.rpc('app_login_fornecedor', params: {
+      'p_cpf': cpfLimpo,
+      'p_senha_hash': _hash(senha),
+    });
+    if (res == null) return null;
+    final dados = Map<String, dynamic>.from(res as Map);
+    // O fornecedor também ganha sessão: as telas dele passam a depender dela.
+    final token = dados.remove('_token') as String?;
+    if (token != null) await SessaoServidor.usarToken(token);
+    return dados;
   }
 
   // ─── Foto de perfil ──────────────────────────────────────────────────────────
@@ -3653,31 +4327,27 @@ class ApiService {
           ? DateTime(momento.year, momento.month, momento.day + 1)
           : momento);
 
-  String? _humorDetalhesPara;
-  bool _humorDetalhesPermitido = false;
-
-  /// Só admin e endomkt veem quem está em cada humor e o que escreveu (mesma
-  /// regra do web, que lê os perfis de `usuarios_admin`).
+  /// Quem pode ver o detalhe de cada humor (todos os colaboradores).
   Future<bool> podeVerDetalhesHumor() async {
-    final c = colaboradorAtual;
-    if (c == null) return false;
-    if (_humorDetalhesPara == c.matricula) return _humorDetalhesPermitido;
-    var permitido = false;
+    // Humores "Bem"/"Ótimo" abrem para todos; de "Ok" para baixo só admin,
+    // RH ou endomkt (usuarios_admin.roles).
+    final colab = colaboradorAtual;
+    if (colab == null) return false;
     try {
-      var q = _client
+      final adm = await _client
           .from('usuarios_admin')
-          .select('roles, role, ativo')
-          .eq('matricula', c.matricula);
-      if (c.empresa != null) q = q.eq('empresa', c.empresa!);
-      final r = await q.maybeSingle();
-      final txt = '${r?['roles'] ?? r?['role'] ?? ''}'.toLowerCase();
-      permitido = r != null &&
-          r['ativo'] == true &&
-          (txt.contains('admin') || txt.contains('endomkt'));
-    } catch (_) {}
-    _humorDetalhesPara = c.matricula;
-    _humorDetalhesPermitido = permitido;
-    return permitido;
+          .select('roles')
+          .eq('matricula', colab.matricula)
+          .eq('empresa', colab.empresa ?? '')
+          .eq('ativo', true)
+          .maybeSingle();
+      final roles = (adm?['roles']?.toString() ?? '').toLowerCase();
+      return roles.contains('admin') ||
+          roles.contains('rh') ||
+          roles.contains('endomkt');
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Quem registrou o humor [nivel] hoje, com nome/setor/foto e o texto que
@@ -3745,6 +4415,63 @@ class ApiService {
         .order('data', ascending: false)
         .limit(1)
         .maybeSingle();
+  }
+
+  /// Anotação do humor (passo 2): grava o texto no registro do dia. Chamar só
+  /// depois de criar o post de moderação do mesmo texto.
+  Future<bool> adicionarAnotacaoHumor({required String motivo}) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return false;
+    try {
+      await _client
+          .from('humor_registros')
+          .update({'motivo': motivo})
+          .eq('colaborador_id', meuId)
+          .eq('data', diaDoHumor(DateTime.now()));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Pop-up padrão de ajuda (cadastrado pelo RH) mostrado depois de registrar
+  /// humor ruim/péssimo. Nulo se desligado ou sem texto.
+  Future<Map<String, dynamic>?> buscarAjudaHumorParaColab() async {
+    try {
+      final r = await _client
+          .from('humor_ajuda_config')
+          .select()
+          .eq('id', 1)
+          .maybeSingle();
+      if (r == null) return null;
+      final msg = (r['mensagem'] ?? '').toString().trim();
+      if (r['ativo'] != true || msg.isEmpty) return null;
+      return r;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Mínimo de caracteres da anotação obrigatória (humor ruim/péssimo).
+  static const int minAnotacaoHumorNegativo = 20;
+
+  /// Humor ruim/péssimo: grava o humor (conta no termômetro) e a anotação
+  /// obrigatória, que vai SÓ para o RH — nunca para o feed/endomkt.
+  Future<bool> registrarHumorNegativo(
+      {required int nivel, required String anotacao}) async {
+    final texto = anotacao.trim();
+    if (nivel > 2 || texto.length < minAnotacaoHumorNegativo) return false;
+    try {
+      await _client.rpc('humor_registrar_negativo', params: {
+        'p_nivel': nivel,
+        'p_anotacao': texto,
+        'p_data': diaDoHumor(DateTime.now()),
+      });
+      PontosBus.notificarGanho();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Salva o humor do dia. Retorna false se já registrado ou erro.
@@ -4060,6 +4787,7 @@ class ApiService {
           visivel = true;
           break;
         case 'setor':
+        case 'setores': // o painel web grava 'setores'
           visivel = parseLista(envio['setores_alvo']).contains(colab.setor);
           break;
         case 'colaboradores':
@@ -4174,6 +4902,7 @@ class ApiService {
           visivel = true;
           break;
         case 'setor':
+        case 'setores': // o painel web grava 'setores'
           visivel = parseLista(envio['setores_alvo']).contains(colab.setor);
           break;
         case 'colaboradores':
@@ -4231,14 +4960,230 @@ class ApiService {
 
   /// Envia todas as respostas de uma pesquisa.
   /// [respostas] é um Map de pergunta_id → valor (String, int ou bool).
+  /// Gent✦IA: completa/melhora o comentário de uma pergunta da AVD (Edge
+  /// Function `gentia-avd`). Devolve `{ok, texto, modo}` ou `{ok:false, mensagem}`.
+  Future<Map<String, dynamic>> gentiaAvd({
+    required String pergunta,
+    required int nota,
+    required String texto,
+    String? dimensao,
+    String? cargo,
+    String? legendaNota,
+    String intensidade = 'elaborar', // 'elaborar' | 'ajustar'
+    String? instrucao, // pedido de ajuste sobre o texto já gerado
+  }) async {
+    const falha = {
+      'ok': false,
+      'mensagem': 'A Gent✦IA não conseguiu responder agora. Tente de novo.',
+    };
+    try {
+      final res = await _client.functions.invoke('gentia-avd', body: {
+        'pergunta': pergunta,
+        'nota': nota,
+        'texto': texto,
+        'dimensao': dimensao,
+        'cargo': cargo,
+        'legendaNota': legendaNota,
+        'intensidade': intensidade,
+        'instrucao': instrucao,
+      });
+      final d = res.data;
+      return d is Map ? Map<String, dynamic>.from(d) : falha;
+    } on FunctionException catch (e) {
+      final d = e.details;
+      return d is Map ? Map<String, dynamic>.from(d) : falha;
+    } catch (_) {
+      return falha;
+    }
+  }
+
+  /// Quem da equipe já está pronto para receber feedback: tem AVD ou AVPE
+  /// concluída e o gestor ainda não deu feedback depois dela (nem naquele ciclo).
+  /// Devolve `{colaborador_id, tipo, ciclo_nome, concluida_em}`, mais recentes primeiro.
+  Future<List<Map<String, dynamic>>> listarProntosParaFeedback({
+    required List<int> colaboradorIds,
+    required int autorId,
+  }) async {
+    if (colaboradorIds.isEmpty) return [];
+    try {
+      final avs = await _client
+          .from('avaliacoes')
+          .select('id, colaborador_id, ciclo_id, tipo, gestor_em, criado_em')
+          .eq('status', 'concluida')
+          .inFilter('colaborador_id', colaboradorIds);
+      final fbs = await _client
+          .from('avaliacao_feedbacks')
+          .select('colaborador_id, ciclo_id, criado_em')
+          .eq('autor_id', autorId)
+          .inFilter('colaborador_id', colaboradorIds);
+      DateTime? data(dynamic v) =>
+          v == null ? null : DateTime.tryParse('$v')?.toLocal();
+      DateTime quando(Map a) =>
+          data(a['gestor_em']) ??
+          data(a['criado_em']) ??
+          DateTime.fromMillisecondsSinceEpoch(0);
+
+      // Mais recente por colaborador + tipo (AVD / AVPE).
+      final ultimas = <String, Map<String, dynamic>>{};
+      for (final a in (avs as List).cast<Map<String, dynamic>>()) {
+        final k = '${a['colaborador_id']}|${a['tipo']}';
+        final atual = ultimas[k];
+        if (atual == null || quando(a).isAfter(quando(atual))) ultimas[k] = a;
+      }
+
+      final feedbacks = (fbs as List).cast<Map<String, dynamic>>();
+      final prontos = ultimas.values.where((a) {
+        final fim = quando(a);
+        final jaDeu = feedbacks.any((f) {
+          if (f['colaborador_id'] != a['colaborador_id']) return false;
+          if (f['ciclo_id'] != null && f['ciclo_id'] == a['ciclo_id']) return true;
+          final fq = data(f['criado_em']);
+          return fq != null && fq.isAfter(fim);
+        });
+        return !jaDeu;
+      }).toList();
+      // AVPE só conta quando o colaborador também respondeu a pesquisa dele.
+      if (prontos.any((a) => a['tipo'] == 'periodo_experiencia')) {
+        final pesq = await _client
+            .from('pesquisas')
+            .select('id')
+            .eq('tipo', 'periodo_experiencia')
+            .order('criado_em', ascending: false)
+            .limit(1)
+            .maybeSingle();
+        var respondentes = <int>{};
+        if (pesq != null) {
+          final part = await _client
+              .from('pesquisa_participacoes')
+              .select('colaborador_alvo_id')
+              .eq('pesquisa_id', pesq['id'] as int)
+              .inFilter('colaborador_alvo_id', colaboradorIds);
+          respondentes = {
+            for (final r in (part as List))
+              if (r['colaborador_alvo_id'] != null)
+                (r['colaborador_alvo_id'] as num).toInt()
+          };
+        }
+        prontos.removeWhere((a) =>
+            a['tipo'] == 'periodo_experiencia' &&
+            !respondentes.contains((a['colaborador_id'] as num).toInt()));
+      }
+      if (prontos.isEmpty) return [];
+
+      final cicloIds = {
+        for (final a in prontos)
+          if (a['ciclo_id'] != null) a['ciclo_id']
+      }.toList();
+      final nomes = <dynamic, String>{};
+      if (cicloIds.isNotEmpty) {
+        final cs = await _client
+            .from('avaliacao_ciclos')
+            .select('id, nome')
+            .inFilter('id', cicloIds);
+        for (final c in (cs as List)) {
+          nomes[c['id']] = (c['nome'] as String?) ?? '';
+        }
+      }
+      prontos.sort((a, b) => quando(b).compareTo(quando(a)));
+      return [
+        for (final a in prontos)
+          {
+            'colaborador_id': (a['colaborador_id'] as num).toInt(),
+            'tipo': a['tipo'],
+            'ciclo_nome': nomes[a['ciclo_id']] ?? '',
+            'concluida_em': quando(a).toIso8601String(),
+          }
+      ];
+    } catch (_) {
+      return []; // sugestão é só um atalho: se falhar, a busca normal continua
+    }
+  }
+
+  /// Gent✦IA (Haiku) no feedback — Edge Function `gentia-feedback`. Base: AVD/AVPE
+  /// (visão do colaborador + do gestor), elogios e catálogo de PDI. `foco`: 'avd' | 'avpe'
+  /// (null = a mais recente). Devolve `{ok, ...}` ou `{ok:false, mensagem}`.
+  Future<Map<String, dynamic>> gentiaFeedbackResumo(int colaboradorId,
+          {String? foco}) =>
+      _gentiaFeedback({
+        'modo': 'resumo',
+        'colaboradorId': colaboradorId,
+        'foco': foco,
+      });
+
+  /// Responde as perguntas de um modelo de feedback (ex.: Pós-AVD). `respostas` vem
+  /// na ordem das perguntas; texto vazio = a IA não tinha base (ex.: datas).
+  Future<Map<String, dynamic>> gentiaFeedbackPreencher({
+    required int colaboradorId,
+    required int modeloId,
+    String? foco,
+  }) =>
+      _gentiaFeedback({
+        'modo': 'preencher',
+        'colaboradorId': colaboradorId,
+        'modeloId': modeloId,
+        'foco': foco,
+      });
+
+  /// Completa/melhora o feedback livre que o gestor começou a digitar.
+  /// `intensidade`: 'elaborar' (padrão) | 'ajustar'.
+  Future<Map<String, dynamic>> gentiaFeedbackMelhorar({
+    required int colaboradorId,
+    required String texto,
+    String intensidade = 'elaborar',
+    String? instrucao,
+    String? contexto,
+    String? foco,
+  }) =>
+      _gentiaFeedback({
+        'modo': 'melhorar',
+        'colaboradorId': colaboradorId,
+        'texto': texto,
+        'intensidade': intensidade,
+        'instrucao': instrucao,
+        'contexto': contexto,
+        'foco': foco,
+      });
+
+  Future<Map<String, dynamic>> _gentiaFeedback(Map<String, dynamic> body) async {
+    const falha = {
+      'ok': false,
+      'mensagem': 'A Gent✦IA não conseguiu responder agora. Tente de novo.',
+    };
+    try {
+      final res = await _client.functions.invoke('gentia-feedback', body: body);
+      final d = res.data;
+      return d is Map ? Map<String, dynamic>.from(d) : falha;
+    } on FunctionException catch (e) {
+      final d = e.details;
+      return d is Map ? Map<String, dynamic>.from(d) : falha;
+    } catch (_) {
+      return falha;
+    }
+  }
+
   Future<bool> responderPesquisa({
     required int pesquisaId,
     required bool anonima,
     required Map<int, dynamic> respostas,
     Map<int, String>? motivosNao,
+    Map<int, Map<String, String>>? motivosLinhas,
+    Map<int, String>? justificativas,
   }) async {
     final meuId = colaboradorAtual?.id;
     try {
+      // Pesquisa anônima que guarda o setor (sem guardar quem respondeu).
+      String? setorSalvo;
+      final setorColab = colaboradorAtual?.setor;
+      if (anonima && (setorColab ?? '').trim().isNotEmpty) {
+        final cfg = await _client
+            .from('pesquisas')
+            .select('anonima_salvar_setor')
+            .eq('id', pesquisaId)
+            .maybeSingle();
+        if (cfg?['anonima_salvar_setor'] == true) {
+          setorSalvo = setorColab!.trim();
+        }
+      }
       final envioId = await _resolverEnvioIdPesquisa(pesquisaId);
       final alvoId = meuId == null
           ? null
@@ -4251,6 +5196,7 @@ class ApiService {
             'colaborador_id': anonima ? null : meuId,
             'colaborador_alvo_id': alvoId,
             'envio_id': envioId,
+            if (setorSalvo != null) 'setor': setorSalvo,
           })
           .select('id')
           .single();
@@ -4280,6 +5226,18 @@ class ApiService {
         if (e.value == false && motivo != null && motivo.trim().isNotEmpty) {
           mapa['valor_texto'] = motivo.trim();
         }
+        // Matriz: motivo de cada linha (só as preenchidas).
+        final porLinha = motivosLinhas?[e.key];
+        if (porLinha != null) {
+          final limpo = {
+            for (final m in porLinha.entries)
+              if (m.value.trim().isNotEmpty) m.key: m.value.trim()
+          };
+          if (limpo.isNotEmpty) mapa['valor_motivos'] = limpo;
+        }
+        // Justificativa da resposta (qualquer tipo de pergunta).
+        final just = justificativas?[e.key];
+        if (just != null && just.trim().isNotEmpty) mapa['justificativa'] = just.trim();
         return mapa;
       }).toList();
 
@@ -4633,6 +5591,21 @@ class ApiService {
     return (e.isEmpty || e == '5') ? base : '$e:$base';
   }
 
+  /// Card "Prepare-se para o almoço" do feed: devolve título, texto e hora final
+  /// quando o servidor manda mostrar agora (aviso ligado, dentro do horário e
+  /// com cardápio da filial hoje); senão null.
+  Future<Map<String, dynamic>?> buscarAvisoCardapioHoje(String? filial) async {
+    if (filial == null || filial.trim().isEmpty) return null;
+    try {
+      final r = await _client
+          .rpc('cardapio_aviso_hoje', params: {'p_filial': filial.trim()});
+      if (r is Map && r['mostrar'] == true) {
+        return Map<String, dynamic>.from(r);
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<Map<String, String>> buscarCardapioDias(
       DateTime inicio, DateTime fim,
       {required String? filial}) async {
@@ -4919,7 +5892,7 @@ class ApiService {
             upsert: true,
           ),
         );
-    return _client.storage.from('assinaturas-massoterapia').getPublicUrl(path);
+    return await _client.storage.from('assinaturas-massoterapia').createSignedUrl(path, _kValidadeAnexo);
   }
 
   // ─── Fisioterapia ────────────────────────────────────────────────────────────
@@ -5192,6 +6165,9 @@ class ApiService {
         .from('feed_posts')
         .select('*, autor:colaboradores!autor_id(nome, foto_url, cargo, setor)')
         .or('status.eq.aprovado,autor_id.eq.${colab.id}')
+        // Humor tem painel próprio (termômetro): fora do feed já na consulta, pra
+        // a página de posts não vir cheia de humor e ficar vazia.
+        .or('tipo.is.null,tipo.neq.humor')
         // O feed só mostra os últimos 30 dias (os posts continuam no banco).
         .gte('criado_em', _corteFeedIso())
         .order('criado_em', ascending: false)
@@ -5199,8 +6175,25 @@ class ApiService {
     final linhas = data as List;
     feedTemMaisPaginas = linhas.length >= _tamanhoPaginaFeed;
 
-    final posts = linhas
+    final brutos = linhas
         .map((e) => FeedPostModel.fromJson(e as Map<String, dynamic>))
+        .toList();
+    // Fronteira desta página (post mais antigo lido do banco): os comunicados
+    // só entram na faixa de data da própria página, senão tomavam o lugar dos
+    // posts e a ordem se perdia ao carregar mais.
+    if (pagina == 0) _feedFronteiras.clear();
+    final fim = feedTemMaisPaginas && brutos.isNotEmpty
+        ? brutos.last.criadoEm
+        : null; // página incompleta = última: vai até o corte de 30 dias
+    final teto = pagina > 0 && pagina <= _feedFronteiras.length
+        ? _feedFronteiras[pagina - 1]
+        : null;
+    if (_feedFronteiras.length > pagina) {
+      _feedFronteiras.removeRange(pagina, _feedFronteiras.length);
+    }
+    _feedFronteiras.add(fim);
+
+    final posts = brutos
         .where((p) {
           // Comunicados vêm da tabela dedicada — exclui os que podem estar em feed_posts
           if (p.tipo == 'comunicado') return false;
@@ -5238,15 +6231,16 @@ class ApiService {
         })
         .toList();
 
-    // Mescla comunicados da tabela comunicados (só na primeira página)
-    if (pagina == 0) {
+    // Mescla os comunicados da tabela comunicados na faixa de data desta página
+    {
       final comData = await _client
           .from('comunicados')
           .select()
-          .neq('exibir_no_feed', false) // 'sÃ³ pop-up' nÃ£o entra no feed
+          .neq('ativo', false)
+          .neq('exibir_no_feed', false) // 'só pop-up' não entra no feed
           .gte('criado_em', _corteFeedIso())
           .order('criado_em', ascending: false)
-          .limit(30);
+          .limit(100);
 
       final filtrados = await _filtrarDestinatarios(
         (comData as List)
@@ -5269,24 +6263,36 @@ class ApiService {
           destinatario: 'todos',
           criadoEm: _parseComunicadoTs(c['criado_em'] as String),
           enqueteId: (c['enquete_id'] as num?)?.toInt(),
+          permiteComentarios: c['permite_comentarios'] == true,
         );
       }).toList();
 
-      final tudo = [...posts, ...comunicados];
-      tudo.sort((a, b) => b.criadoEm.compareTo(a.criadoEm));
-      // Comunicados das últimas 24h ficam fixados no topo
+      // Comunicados das últimas 24h ficam fixados no topo (só na 1ª página)
       final agoraUtc = DateTime.now().toUtc();
       bool fixado(FeedPostModel p) =>
           p.tipo == 'comunicado' &&
           agoraUtc.difference(p.criadoEm.subtract(const Duration(hours: 3))) <
               const Duration(hours: 24);
-      final fixados = tudo.where(fixado).toList();
-      final demais = tudo.where((p) => !fixado(p)).toList();
-      return [...fixados, ...demais].take(40).toList();
-    }
+      // Faixa desta página: [fim, teto). Nenhum comunicado se repete nem se perde.
+      final daPagina = comunicados.where((c) {
+        if (fixado(c)) return pagina == 0;
+        if (fim != null && c.criadoEm.isBefore(fim)) return false;
+        if (teto != null && !c.criadoEm.isBefore(teto)) return false;
+        return true;
+      }).toList();
 
-    return posts;
+      final tudo = [...posts, ...daPagina];
+      tudo.sort((a, b) => b.criadoEm.compareTo(a.criadoEm));
+      return [
+        ...tudo.where(fixado),
+        ...tudo.where((p) => !fixado(p)),
+      ];
+    }
   }
+
+  /// Post mais antigo lido do banco em cada página já carregada do feed
+  /// (null = página incompleta, ou seja, a última).
+  final List<DateTime?> _feedFronteiras = [];
 
   /// Cria um novo post no feed.
   ///
@@ -5392,7 +6398,7 @@ class ApiService {
       if (lista.isEmpty) return;
       final res = await _client
           .from(tabela)
-          .select('$coluna, colaborador_id, tipo, colaboradores(nome, foto_url)')
+          .select('$coluna, colaborador_id, tipo, colaboradores(nome, foto_url, setor)')
           .inFilter(coluna, lista);
       final porId = {for (final id in lista) id: <Map<String, dynamic>>[]};
       for (final r in res as List) {
@@ -5408,13 +6414,123 @@ class ApiService {
     ]);
   }
 
+  // ── Comentários no feed ──────────────────────────────────────────────────
+  // Regras (chave geral, comunicados, posts a partir de uma data, suspensão de
+  // quem foi punido) ficam no servidor; aqui só lemos a config para esconder o
+  // botão quando não há comentário liberado.
+  Map<String, dynamic>? _cfgComentarios;
+  DateTime? _cfgComentariosEm;
+
+  Future<Map<String, dynamic>> comentariosConfig({bool forcar = false}) async {
+    final em = _cfgComentariosEm;
+    if (!forcar &&
+        _cfgComentarios != null &&
+        em != null &&
+        DateTime.now().difference(em) < const Duration(seconds: 45)) {
+      return _cfgComentarios!;
+    }
+    try {
+      final r = await _client
+          .from('comentarios_config')
+          .select()
+          .eq('id', 1)
+          .maybeSingle();
+      _cfgComentarios = r ?? {'ligado': false};
+    } catch (_) {
+      _cfgComentarios = {'ligado': false};
+    }
+    _cfgComentariosEm = DateTime.now();
+    return _cfgComentarios!;
+  }
+
+  /// Este post/comunicado aceita comentário agora? ([postId] negativo =
+  /// comunicado, como nas reações.)
+  bool comentariosLiberadosPara(
+      Map<String, dynamic> cfg, int postId, DateTime criadoEm,
+      {bool permiteComunicado = false}) {
+    if (cfg['ligado'] != true) return false;
+    if (postId < 0) return permiteComunicado;
+    if (cfg['posts_ativo'] != true) return false;
+    final desde = DateTime.tryParse(cfg['posts_a_partir_de'] as String? ?? '');
+    return desde != null && !criadoEm.isBefore(desde);
+  }
+
+  Future<List<Map<String, dynamic>>> listarComentarios(int postId) async {
+    final res = await _client
+        .from('feed_comentarios')
+        .select(
+            'id, parent_id, autor_id, conteudo, criado_em, colaboradores(nome, foto_url, setor)')
+        .eq('post_id', postId)
+        .order('criado_em', ascending: true)
+        .limit(500);
+    return List<Map<String, dynamic>>.from(res as List);
+  }
+
+  Future<int> contarComentarios(int postId) async {
+    try {
+      final res = await _client
+          .from('feed_comentarios')
+          .select('id')
+          .eq('post_id', postId)
+          .limit(1000);
+      return (res as List).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Grava o comentário. As regras são verificadas no servidor; se barrar
+  /// (desativado, suspenso...), a mensagem do servidor é devolvida como erro.
+  Future<void> comentarPost({
+    required int postId,
+    required String texto,
+    int? parentId,
+  }) async {
+    try {
+      await _client.from('feed_comentarios').insert({
+        'post_id': postId,
+        'autor_id': colaboradorAtual?.id,
+        'conteudo': texto.trim(),
+        if (parentId != null) 'parent_id': parentId,
+      });
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// A pessoa já aceitou a versão [versao] das regras de comentário?
+  Future<bool> aceitouRegrasComentario(int versao) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return false;
+    try {
+      final r = await _client
+          .from('comentarios_aceites')
+          .select('id')
+          .eq('colaborador_id', meuId)
+          .eq('versao', versao)
+          .maybeSingle();
+      return r != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Registra o aceite (o servidor grava o texto vigente e a data).
+  Future<void> aceitarRegrasComentario() async {
+    await _client.rpc('app_comentarios_aceitar_regras');
+  }
+
+  Future<void> apagarComentario(int id) async {
+    await _client.from('feed_comentarios').delete().eq('id', id);
+  }
+
   Future<List<Map<String, dynamic>>> buscarReacoesPost(int postId) async {
     final emCache = _cacheReacoes[postId];
     if (emCache != null) return List<Map<String, dynamic>>.from(emCache);
     final ehComunicado = postId < 0;
     final res = await _client
         .from(ehComunicado ? 'comunicado_reacoes' : 'feed_post_reacoes')
-        .select('colaborador_id, tipo, colaboradores(nome, foto_url)')
+        .select('colaborador_id, tipo, colaboradores(nome, foto_url, setor)')
         .eq(ehComunicado ? 'comunicado_id' : 'post_id', ehComunicado ? -postId : postId);
     return List<Map<String, dynamic>>.from(res as List);
   }
@@ -5878,8 +6994,7 @@ class ApiService {
         final responsavelId = porNivel[nivel];
         if (responsavelId == null) continue;
         final data = await _client
-            .from('colaboradores')
-            .select()
+            .from('colaboradores').select(kColabCols)
             .eq('id', responsavelId)
             .eq('demitido', false)
             .maybeSingle();
@@ -5901,8 +7016,7 @@ class ApiService {
         .toList();
     if (matriculasGestores.isEmpty) return null;
     final colabs = await _client
-        .from('colaboradores')
-        .select()
+        .from('colaboradores').select(kColabCols)
         .inFilter('matricula', matriculasGestores)
         .eq('empresa', empresa)
         .eq('setor', setor)
@@ -5964,7 +7078,7 @@ class ApiService {
         await _client.storage
             .from('ouvidoria-anexos')
             .uploadBinary(path, anexoBytes);
-        anexoUrl = _client.storage.from('ouvidoria-anexos').getPublicUrl(path);
+        anexoUrl = await _client.storage.from('ouvidoria-anexos').createSignedUrl(path, _kValidadeAnexo);
       }
       await _client.from('ouvidoria').insert({
         'colaborador_id': colaborador.id,
@@ -6192,6 +7306,62 @@ class ApiService {
     ];
   }
 
+  // ── Quem pode abrir ciclo (configuração feita no admin) ──────────────────
+
+  /// Da maior para a menor liderança (mesma ordem do admin).
+  static const _niveisHierarquiaSetor = [
+    'gerente_geral',
+    'gestor',
+    'coordenador',
+    'supervisor',
+    'encarregado',
+    'lider',
+  ];
+
+  /// Nível mínimo da hierarquia que pode abrir ciclo para o próprio setor.
+  /// 'lider' (padrão) = todas as lideranças.
+  Future<String> buscarNivelMinimoAbrirCiclo() async {
+    try {
+      final r = await _client
+          .from('avaliacao_config')
+          .select('nivel_minimo_abrir_ciclo')
+          .eq('id', 1)
+          .maybeSingle();
+      final n = r?['nivel_minimo_abrir_ciclo'] as String?;
+      return (n != null && _niveisHierarquiaSetor.contains(n)) ? n : 'lider';
+    } catch (_) {
+      return 'lider';
+    }
+  }
+
+  /// Dos [setores], quais o colaborador pode abrir ciclo: com o nível mínimo
+  /// padrão ('lider') são todos; mais restrito, só os setores onde ele tem
+  /// atribuição na hierarquia no nível mínimo ou acima.
+  Future<List<String>> setoresOndePodeAbrirCiclo(
+      int colaboradorId, List<String> setores) async {
+    if (setores.isEmpty) return setores;
+    final minimo = await buscarNivelMinimoAbrirCiclo();
+    if (minimo == 'lider') return setores;
+    final limite = _niveisHierarquiaSetor.indexOf(minimo);
+    final res = await _client
+        .from('setor_hierarquia')
+        .select('setor, nivel')
+        .eq('colaborador_id', colaboradorId)
+        .inFilter('setor', setores);
+    final permitidos = <String>{};
+    for (final r in res as List) {
+      final idx = _niveisHierarquiaSetor.indexOf(r['nivel'] as String);
+      if (idx >= 0 && idx <= limite) permitidos.add(r['setor'] as String);
+    }
+    return setores.where(permitidos.contains).toList();
+  }
+
+  /// Ciclo aberto (vigente) que já vale para o setor — do próprio setor ou
+  /// geral do RH — ou null. Enquanto existir, não se abre outro para o setor.
+  /// (Este app não mantém cache de ciclos: a consulta é sempre ao vivo.)
+  Future<Map<String, dynamic>?> cicloVigenteDoSetor(String setor) =>
+      buscarCicloAbertoParaSetor(setor);
+
   /// Cria um ciclo (o gestor abre só para o próprio setor; pesos devem somar
   /// 100). Porta de `criarCicloAvaliacao` do gentepole_admin.
   Future<int> criarCicloAvaliacao({
@@ -6216,6 +7386,16 @@ class ApiService {
     if (dataInicio != null && dataFim != null && dataFim.isBefore(dataInicio)) {
       throw ArgumentError(
           'A data de fim não pode ser anterior à data de início.');
+    }
+    // Ciclo de gestor (por setor): enquanto o setor tiver um ciclo em
+    // andamento, não abre outro.
+    if (setor != null) {
+      final vigente = await cicloVigenteDoSetor(setor);
+      if (vigente != null) {
+        throw StateError(
+            'O setor já tem um ciclo em andamento ("${vigente['nome']}"). '
+            'Só dá para abrir outro depois que ele terminar.');
+      }
     }
     final res = await _client
         .from('avaliacao_ciclos')
@@ -6371,7 +7551,7 @@ class ApiService {
           onConflict: 'ciclo_id,colaborador_id',
           ignoreDuplicates: true,
         );
-    return await _client
+    final av = await _client
         .from('avaliacoes')
         .select(
           '*, colaboradores!avaliacoes_colaborador_id_fkey(nome, apelido, cargo, setor, foto_url)',
@@ -6379,6 +7559,9 @@ class ApiService {
         .eq('ciclo_id', cicloId)
         .eq('colaborador_id', colaboradorId)
         .maybeSingle();
+    // Quem o RH tirou do ciclo não participa: some das pendências.
+    if (av != null && av['fora_do_ciclo'] == true) return null;
+    return av;
   }
 
   /// Libera as perguntas de uma avaliação pra o colaborador (autoavaliação)
@@ -6465,6 +7648,162 @@ class ApiService {
     return listarPerguntasFuncao(funcao, setor: setor);
   }
 
+  /// Acompanhamento do período de experiência para o GESTOR, em toda a
+  /// hierarquia abaixo dele (qualquer nível, não só a equipe direta): quem está
+  /// na janela dos 120 dias de casa (ou já tem avaliação), com setor, as
+  /// lideranças (todas, se houver mais de uma), se o líder já avaliou e se o
+  /// colaborador já respondeu a pesquisa. Cada item: id, nome, cargo, setor,
+  /// data_admissao, status ('nao_iniciada' | 'andamento' | 'concluida'),
+  /// colab_respondeu e lideres ([{id, nome, nivel}]).
+  Future<List<Map<String, dynamic>>> buscarAcompanhamentoExperiencia({
+    required List<String> setores,
+    required int responsavelId,
+  }) async {
+    final equipe = await buscarEquipeGestorMultiSetor(setores,
+        responsavelId: responsavelId);
+    if (equipe.isEmpty) return [];
+    final ids = [for (final c in equipe) (c['id'] as num).toInt()];
+
+    Future<List<Map<String, dynamic>>> emLotes(
+        Future<List<Map<String, dynamic>>> Function(List<int>) consulta,
+        List<int> todos) async {
+      final out = <Map<String, dynamic>>[];
+      for (var i = 0; i < todos.length; i += 150) {
+        out.addAll(await consulta(todos.sublist(
+            i, i + 150 > todos.length ? todos.length : i + 150)));
+      }
+      return out;
+    }
+
+    final avaliacoes = await emLotes(
+        (lote) async => List<Map<String, dynamic>>.from(await _client
+            .from('avaliacoes')
+            .select(
+                '*, colaboradores!avaliacoes_colaborador_id_fkey(nome, apelido, cargo, setor, foto_url, data_admissao)')
+            .eq('tipo', 'periodo_experiencia')
+            .inFilter('colaborador_id', lote) as List),
+        ids);
+    final statusAv = <int, String>{};
+    // A avaliação completa de cada pessoa (a concluída tem prioridade): é o que
+    // a Matriz 9Box usa, então ela também cobre toda a hierarquia.
+    final avaliacaoPorColab = <int, Map<String, dynamic>>{};
+    for (final a in avaliacoes) {
+      final id = (a['colaborador_id'] as num).toInt();
+      // Se houver mais de uma, vale a concluída.
+      if (a['status'] == 'concluida') {
+        statusAv[id] = 'concluida';
+      } else {
+        statusAv.putIfAbsent(id, () => 'andamento');
+      }
+      final atual = avaliacaoPorColab[id];
+      if (atual == null || (atual['gestor_em'] == null && a['gestor_em'] != null)) {
+        avaliacaoPorColab[id] = a;
+      }
+    }
+
+    final pesquisa = await _client
+        .from('pesquisas')
+        .select('id')
+        .eq('tipo', 'periodo_experiencia')
+        .order('criado_em', ascending: false)
+        .limit(1)
+        .maybeSingle();
+    final respondentes = <int>{};
+    if (pesquisa != null) {
+      final r = await emLotes(
+          (lote) async => List<Map<String, dynamic>>.from(await _client
+              .from('pesquisa_respostas')
+              .select('colaborador_alvo_id')
+              .eq('pesquisa_id', pesquisa['id'])
+              .inFilter('colaborador_alvo_id', lote) as List),
+          ids);
+      for (final x in r) {
+        final id = (x['colaborador_alvo_id'] as num?)?.toInt();
+        if (id != null) respondentes.add(id);
+      }
+    }
+
+    final hierarquia = await emLotes(
+        (lote) async => List<Map<String, dynamic>>.from(await _client
+            .from('colaborador_hierarquia')
+            .select('colaborador_id, responsavel_id, nivel')
+            .inFilter('colaborador_id', lote) as List),
+        ids);
+    final liderIds = <int>{
+      for (final h in hierarquia) (h['responsavel_id'] as num).toInt()
+    }.toList();
+    final nomes = <int, String>{};
+    for (final n in await emLotes(
+        (lote) async => List<Map<String, dynamic>>.from(await _client
+            .from('colaboradores')
+            .select('id, nome')
+            .inFilter('id', lote) as List),
+        liderIds)) {
+      nomes[(n['id'] as num).toInt()] = '${n['nome']}';
+    }
+    final lideresPorColab = <int, List<Map<String, dynamic>>>{};
+    for (final h in hierarquia) {
+      final cid = (h['colaborador_id'] as num).toInt();
+      final rid = (h['responsavel_id'] as num).toInt();
+      final lista = lideresPorColab.putIfAbsent(cid, () => []);
+      if (lista.any((l) => l['id'] == rid)) continue;
+      lista.add({'id': rid, 'nome': nomes[rid] ?? '—', 'nivel': '${h['nivel'] ?? ''}'});
+    }
+
+    // Quem avalia: o líder DIRETO = responsável do nível mais próximo
+    // (líder → encarregado → supervisor → coordenador → gestor → gerente geral),
+    // pulando quem está bloqueado para avaliar experiência; empate: menor id.
+    // É a mesma regra que decide a lista "para você fazer".
+    const ordemNiveis = [
+      'lider', 'encarregado', 'supervisor', 'coordenador', 'gestor', 'gerente_geral'
+    ];
+    final bloqueadosRes = await _client
+        .from('gestor_permissoes')
+        .select('colaborador_id')
+        .eq('funcionalidade', 'avaliar_periodo_experiencia_gestor');
+    final bloqueados = {
+      for (final b in bloqueadosRes as List) (b['colaborador_id'] as num).toInt()
+    };
+    final diretoPorColab = <int, ({int rank, int id, String nivel})>{};
+    for (final h in hierarquia) {
+      final rank = ordemNiveis.indexOf('${h['nivel']}');
+      if (rank < 0) continue;
+      final cid = (h['colaborador_id'] as num).toInt();
+      final rid = (h['responsavel_id'] as num).toInt();
+      if (bloqueados.contains(rid)) continue;
+      final atual = diretoPorColab[cid];
+      if (atual == null || rank < atual.rank || (rank == atual.rank && rid < atual.id)) {
+        diretoPorColab[cid] = (rank: rank, id: rid, nivel: '${h['nivel']}');
+      }
+    }
+
+    final limite = DateTime.now().subtract(const Duration(days: 120));
+    final itens = <Map<String, dynamic>>[];
+    for (final c in equipe) {
+      final id = (c['id'] as num).toInt();
+      final adm = DateTime.tryParse('${c['data_admissao'] ?? ''}');
+      final naJanela = adm != null && adm.isAfter(limite);
+      final status = statusAv[id] ?? (naJanela ? 'nao_iniciada' : null);
+      if (status == null) continue;
+      final direto = diretoPorColab[id];
+      itens.add({
+        'avaliacao': avaliacaoPorColab[id],
+        'lider_direto': direto == null
+            ? null
+            : {'id': direto.id, 'nome': nomes[direto.id] ?? '—', 'nivel': direto.nivel},
+        'id': id,
+        'nome': c['nome'],
+        'cargo': c['cargo'],
+        'setor': c['setor'],
+        'data_admissao': c['data_admissao'],
+        'status': status,
+        'colab_respondeu': respondentes.contains(id),
+        'lideres': lideresPorColab[id] ?? <Map<String, dynamic>>[],
+      });
+    }
+    return itens;
+  }
+
   /// Todas as avaliações de período de experiência dos colaboradores dos
   /// setores informados — usado pelo gestor pra ver quem tem avaliação
   /// pendente na sua equipe. Porta de `listarPeriodoExperienciaGestor`.
@@ -6478,7 +7817,7 @@ class ApiService {
     final data = await _client
         .from('avaliacoes')
         .select(
-          '*, colaboradores!avaliacoes_colaborador_id_fkey(nome, apelido, cargo, setor, foto_url)',
+          '*, colaboradores!avaliacoes_colaborador_id_fkey(nome, apelido, cargo, setor, foto_url, data_admissao)',
         )
         .eq('tipo', 'periodo_experiencia')
         .order('criado_em', ascending: false);
@@ -6543,7 +7882,7 @@ class ApiService {
     await _client.storage
         .from('curriculos-indicacoes')
         .uploadBinary(path, bytes);
-    return _client.storage.from('curriculos-indicacoes').getPublicUrl(path);
+    return await _client.storage.from('curriculos-indicacoes').createSignedUrl(path, _kValidadeAnexo);
   }
 
   /// Indica alguém para o Banco de Talentos sem que essa pessoa tenha se
@@ -6617,7 +7956,7 @@ class ApiService {
       Uint8List bytes, String nomeArquivo) async {
     final path = '${DateTime.now().millisecondsSinceEpoch}_$nomeArquivo';
     await _client.storage.from('solicitacoes-anexos').uploadBinary(path, bytes);
-    return _client.storage.from('solicitacoes-anexos').getPublicUrl(path);
+    return await _client.storage.from('solicitacoes-anexos').createSignedUrl(path, _kValidadeAnexo);
   }
 
   Future<void> criarSolicitacao({
@@ -6910,7 +8249,9 @@ class ApiService {
         )
         .eq('avaliador_id', avaliadorId)
         .eq('respondido', false);
-    final lista = List<Map<String, dynamic>>.from(data as List);
+    final lista = List<Map<String, dynamic>>.from(data as List)
+      ..removeWhere(
+          (i) => (i['avaliacoes'] as Map?)?['fora_do_ciclo'] == true);
     // Prazo do ciclo (data_fim) de cada avaliação, para o colaborador ver
     // até quando pode responder.
     final cicloIds = <dynamic>{
@@ -7053,13 +8394,16 @@ class ApiService {
   static const diasLimitePeriodoExperiencia = 91;
 
   /// Janela em que o marco de [checkpoint] (45 ou 90 dias) está disponível:
-  /// de 10 dias antes até 30 dias depois do marco de 45; no de 90, só até o
-  /// limite de [diasLimitePeriodoExperiencia] dias de casa. Igual ao web.
+  /// o de 45 vai de 10 dias antes (dia 35) até 30 dias depois (dia 75); o de 90
+  /// abre onde o de 45 fecha (dia 76) e vai até o limite de
+  /// [diasLimitePeriodoExperiencia] dias de casa. Juntos formam uma janela
+  /// contínua do dia 35 ao 91, sem buraco no meio. Igual ao web.
   static bool dentroDaJanelaExperiencia(int checkpoint, int diasDesdeAdmissao) {
     final restantes = checkpoint - diasDesdeAdmissao;
     final minimo =
         checkpoint == 90 ? 90 - diasLimitePeriodoExperiencia : -30;
-    return restantes >= minimo && restantes <= 10;
+    final maximo = checkpoint == 90 ? 14 : 10;
+    return restantes >= minimo && restantes <= maximo;
   }
 
   /// Pesquisa "Período de Experiência" pendente pro colaborador: dispara pela
@@ -7256,7 +8600,7 @@ class ApiService {
           bytes,
           fileOptions: const FileOptions(upsert: true),
         );
-    final url = _client.storage.from('pdi-termos').getPublicUrl(path);
+    final url = await _client.storage.from('pdi-termos').createSignedUrl(path, _kValidadeAnexo);
     await _client.from('pdi_termos_compromisso').insert({
       'pdi_grupo_id': pdiGrupoId,
       'arquivo_url': url,
@@ -7350,7 +8694,7 @@ class ApiService {
           bytes,
           fileOptions: const FileOptions(upsert: true),
         );
-    final url = _client.storage.from('pdi-anexos').getPublicUrl(path);
+    final url = await _client.storage.from('pdi-anexos').createSignedUrl(path, _kValidadeAnexo);
     await _client
         .from('pdi_acoes')
         .update({'anexo_url': url, 'anexo_nome': nomeArquivo})
@@ -7389,7 +8733,8 @@ class ApiService {
       'ciclo': ciclo,
       'autoavaliacaoPendente':
           (ciclo['tipo_avaliacao'] != 'gestor') &&
-          (avaliacao?['autoavaliacao_em'] == null),
+          avaliacao != null &&
+          (avaliacao['autoavaliacao_em'] == null),
       'colegasPendentes': colegasPendentes.length,
     };
   }
@@ -7625,7 +8970,8 @@ class ApiService {
     // Aviso pro gestor: só a equipe sob ele (líder direto).
     final idsEquipe = (paraGestor && setores != null)
         ? await _idsEquipeDoResponsavel(setores, colaboradorAtual?.id,
-            'avaliar_periodo_experiencia_gestor')
+            'avaliar_periodo_experiencia_gestor',
+            apenasDireto: true)
         : null;
     for (final c in List<Map<String, dynamic>>.from(data as List)) {
       if (idsEquipe != null && !idsEquipe.contains(c['id'])) continue;

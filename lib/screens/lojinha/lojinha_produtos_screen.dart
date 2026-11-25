@@ -279,6 +279,24 @@ class _LojinhaProdutosScreenState extends State<LojinhaProdutosScreen> {
       ));
       return;
     }
+    // Avisa na hora de adicionar se o item passa do limite em R$ disponível
+    // (limite zerado também bloqueia; null = SAP não respondeu).
+    final limiteDisp = widget.dadosFuncionario?.limiteDisp;
+    if (limiteDisp != null && _totalValor + p.preco > limiteDisp + 0.005) {
+      final falta = _totalValor + p.preco - limiteDisp;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(
+          limiteDisp <= 0
+              ? 'Seu limite disponível está zerado. Não é possível adicionar itens.'
+              : 'Limite insuficiente: faltam R\$ ${falta.toStringAsFixed(2)} para adicionar este item (disponível: R\$ ${limiteDisp.toStringAsFixed(2)}).',
+          style: GoogleFonts.poppins(color: Colors.white),
+        ),
+        backgroundColor: Colors.red.shade700,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ));
+      return;
+    }
     setState(() {
       _carrinho.containsKey(p.id)
           ? _carrinho[p.id]!.quantidade++
@@ -317,6 +335,7 @@ class _LojinhaProdutosScreenState extends State<LojinhaProdutosScreen> {
     final result = await _api.adicionarAoCarrinho(
       material: p.material,
       quantidade: qtd,
+      centro: p.centro,
     );
     if (!mounted || result.ok) return;
     if (result.motivo == 'estoque_insuficiente') {
@@ -415,7 +434,8 @@ class _LojinhaProdutosScreenState extends State<LojinhaProdutosScreen> {
 
     if (result.ok) {
       _carrinho.clear();
-      widget.onPedidoCriado();
+      // Pedido na fila: a tela inicial recarrega quando o SAP confirmar.
+      if (!ApiService.ultimoPedidoEmFila) widget.onPedidoCriado();
       final primeiroPedido = result.pedidos
           .where((p) => p.ok && p.numeroPedido != null)
           .map((p) => p.numeroPedido!)
@@ -430,6 +450,10 @@ class _LojinhaProdutosScreenState extends State<LojinhaProdutosScreen> {
       } else if (mounted) {
         Navigator.pop(context);
       }
+    } else if (mounted && ApiService.lojinhaBloqueadaPeloServidor) {
+      // Servidor/SAP recusou por limite ou duplicata: volta para a Lojinha, que
+      // mostra o aviso e bloqueia o "Novo Pedido".
+      Navigator.pop(context);
     }
   }
 
@@ -438,12 +462,15 @@ class _LojinhaProdutosScreenState extends State<LojinhaProdutosScreen> {
   /// "criando pedido", pra já voltar com o valor certo em vez de mostrar
   /// zero e corrigir depois.
   Future<void> _aguardarValorPedido() async {
+    // Pedido na fila: ainda não existe no SAP, nada para esperar aqui.
+    if (ApiService.ultimoPedidoEmFila) return;
     final hoje = DateTime.now();
     final criacaoHoje =
         '${hoje.year}${hoje.month.toString().padLeft(2, '0')}${hoje.day.toString().padLeft(2, '0')}';
     for (var tentativa = 0; tentativa < 3; tentativa++) {
       await Future.delayed(const Duration(seconds: 2));
-      final dados = await _api.buscarDadosFuncionarioLojinha();
+      final dados =
+          await _api.buscarDadosFuncionarioLojinha(forcarAtualizar: true);
       final pendente = dados?.pedidos
               .any((p) => p.criacao == criacaoHoje && p.valorTotal == 0) ??
           false;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:gentepole/core/app_theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'core/app_navigator.dart';
@@ -16,12 +17,17 @@ import 'services/version_check_service.dart';
 void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
+    // iPhone: o app é só em pé. O Info.plist aceita horizontal apenas para a tela de
+    // assinatura, que gira sozinha (ver widgets/assinatura_pad.dart).
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      await SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    }
     configurarCapturaGlobalDeErros();
 
     await Supabase.initialize(
       url: 'https://jebjtpmugcnpxxkdexyg.supabase.co',
       anonKey:
-          'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImplYmp0cG11Z2NucHh4a2RleHlnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg5MDUxNDEsImV4cCI6MjEwNDQ4MTE0MX0.8hUBMXaBJvKMWywd6xRQ0t_UvJoKaCkyjhkjZW0Bknk',
+          'sb_publishable_uQRFJLXHwlO2WYBlmdaf0Q_F2Wd2-vb',
     );
 
     Object? erroFirebase;
@@ -32,7 +38,16 @@ void main() {
       ErrorReporter.report(e, s, contexto: 'Falha ao inicializar Firebase');
     }
 
-    final sessaoAtiva = await ApiService().restaurarSessao();
+    // Qualquer falha ao restaurar a sessão (rede, servidor, permissão) cai na tela de login:
+    // uma exceção aqui, antes do runApp(), deixaria o app em branco para sempre.
+    var sessaoAtiva = false;
+    try {
+      sessaoAtiva = await ApiService()
+          .restaurarSessao()
+          .timeout(const Duration(seconds: 20), onTimeout: () => false);
+    } catch (e, s) {
+      ErrorReporter.report(e, s, contexto: 'Falha ao restaurar a sessão');
+    }
 
     if (sessaoAtiva && !defaultTargetPlatform.name.contains('iOS')) {
       // Best-effort: falha aqui (ex: SERVICE_NOT_AVAILABLE do FCM em

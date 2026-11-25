@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/app_theme.dart';
 import '../../services/api_service.dart';
+import '../../widgets/texto_recolhivel.dart';
 
 const _corTi = Color(0xFFE64A19);
 
@@ -42,7 +43,11 @@ const _etapasBoard = [
 class ChamadoTiDetalheScreen extends StatefulWidget {
   final Map<String, dynamic> chamado;
   final String solicitanteNome;
-  const ChamadoTiDetalheScreen({super.key, required this.chamado, required this.solicitanteNome});
+  /// Avisa a lista que algo mudou (comentário enviado, card reaberto) para ela
+  /// recarregar ao voltar; sem mudança, a lista não recarrega.
+  final VoidCallback? onMudou;
+  const ChamadoTiDetalheScreen(
+      {super.key, required this.chamado, required this.solicitanteNome, this.onMudou});
 
   @override
   State<ChamadoTiDetalheScreen> createState() => _ChamadoTiDetalheScreenState();
@@ -162,6 +167,7 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
         _anexos.clear();
         _enviando = false;
       });
+      widget.onMudou?.call();
     } catch (e) {
       if (!mounted) return;
       setState(() => _enviando = false);
@@ -183,6 +189,7 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
         _info = {...?_info, 'state': r.estado, 'boardColumn': r.estado, 'tags': r.tags};
         _reabrindo = false;
       });
+      widget.onMudou?.call();
     } catch (e) {
       if (!mounted) return;
       setState(() => _reabrindo = false);
@@ -274,12 +281,18 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
     final tipoSolicitacao = (info?['tipoSolicitacao'] as String?) ?? (chamado['tipo_solicitacao'] as String?);
     final departamento = (info?['departamento'] as String?) ?? (chamado['departamento'] as String?);
     final nivelUrgencia = (info?['nivelUrgencia'] as String?) ?? (chamado['nivel_urgencia'] as String?);
-    final concluido = estado == 'Closed' || _etapaLimpa(coluna ?? '') == 'Concluído';
-    final etapaAtual = coluna != null ? _etapaLimpa(coluna) : (estado ?? 'Carregando...');
+    // Card removido do board: vermelho, sem andamento nem avaliação.
+    final removido = (estado ?? '').toLowerCase() == 'removed';
+    final concluido = !removido && (estado == 'Closed' || _etapaLimpa(coluna ?? '') == 'Concluído');
+    final etapaAtual = removido
+        ? 'Removido'
+        : (coluna != null ? _etapaLimpa(coluna) : (estado ?? 'Carregando...'));
     final indice = _indiceEtapa(coluna, estado);
-    final progresso = (indice + 1) / _etapasBoard.length;
-    final semRetorno = tiSemRetorno(info);
-    final cor = semRetorno ? const Color(0xFFD97706) : _corEtapa(indice, concluido);
+    final progresso = removido ? 1.0 : (indice + 1) / _etapasBoard.length;
+    final semRetorno = !removido && tiSemRetorno(info);
+    final cor = removido
+        ? AppColors.erro
+        : (semRetorno ? const Color(0xFFD97706) : _corEtapa(indice, concluido));
 
     return Scaffold(
       appBar: AppBar(
@@ -316,7 +329,12 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
                         const SizedBox(height: 18),
                         Row(
                           children: [
-                            Icon(concluido ? Icons.check_circle_rounded : Icons.autorenew_rounded, size: 16, color: cor),
+                            Icon(
+                                removido
+                                    ? Icons.cancel_rounded
+                                    : (concluido ? Icons.check_circle_rounded : Icons.autorenew_rounded),
+                                size: 16,
+                                color: cor),
                             const SizedBox(width: 6),
                             Text(etapaAtual, style: AppTextStyles.corpoMedio.copyWith(color: cor, fontWeight: FontWeight.w700)),
                           ],
@@ -335,7 +353,12 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
                         if (descricao.isNotEmpty) ...[
                           Text('Descrição', style: AppTextStyles.corpoMenor.copyWith(fontWeight: FontWeight.w700, color: AppColors.dark)),
                           const SizedBox(height: 6),
-                          Text(descricao, style: AppTextStyles.corpoCinza.copyWith(height: 1.4)),
+                          // Só o começo; "Ver mais..." abre o texto inteiro.
+                          TextoRecolhivel(
+                            texto: descricao,
+                            corLink: _corTi,
+                            child: Text(descricao, style: AppTextStyles.corpoCinza.copyWith(height: 1.4)),
+                          ),
                           const SizedBox(height: 20),
                         ],
                         if (info != null) ...[
@@ -409,7 +432,26 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
                     top: false,
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                      child: semRetorno
+                      child: (concluido || removido)
+                          ? Container(
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                  color: AppColors.cinzaClaro,
+                                  borderRadius: BorderRadius.circular(12)),
+                              child: Row(children: [
+                                const Icon(Icons.lock_outline_rounded,
+                                    size: 18, color: AppColors.cinzaTexto),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                      removido
+                                          ? 'Este chamado foi removido. Não é possível comentar.'
+                                          : 'Este chamado foi concluído. Não é possível comentar. Se precisar, abra um novo chamado.',
+                                      style: AppTextStyles.corpoCinza),
+                                ),
+                              ]),
+                            )
+                          : semRetorno
                           ? _blocoSemRetorno()
                           : Column(
                         children: [

@@ -43,6 +43,7 @@ class _PesquisaListScreenState extends State<PesquisaListScreen> {
                   anonima: p['anonima'] as bool? ?? false,
                   pedirOptIn: p['pedir_opt_in'] as bool? ?? false,
                   descricao: p['descricao'] as String?,
+                  imagemUrl: p['imagem_url'] as String?,
                 ),
               ),
             );
@@ -201,6 +202,7 @@ class _PesquisaListScreenState extends State<PesquisaListScreen> {
                     anonima: anonima,
                     pedirOptIn: pedirOptIn,
                     descricao: p['descricao'] as String?,
+                    imagemUrl: p['imagem_url'] as String?,
                   ),
                 ),
               );

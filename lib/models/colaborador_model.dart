@@ -46,6 +46,51 @@ class ColaboradorModel {
     this.origemRequisitante = false,
   });
 
+  /// Cópia com a data de nascimento preenchida (ela fica numa tabela privada e
+  /// é buscada à parte, pelo servidor).
+  ColaboradorModel comNascimento(String? nascimento) => ColaboradorModel(
+        id: id,
+        matricula: matricula,
+        nome: nome,
+        setor: setor,
+        cargo: cargo,
+        cpf: cpf,
+        dataNascimento: nascimento ?? dataNascimento,
+        dataAdmissao: dataAdmissao,
+        supervisorId: supervisorId,
+        fotoUrl: fotoUrl,
+        apelido: apelido,
+        clienteSap: clienteSap,
+        codCentro: codCentro,
+        empresa: empresa,
+        ehGestor: ehGestor,
+        branch: branch,
+        demitido: demitido,
+        origemRequisitante: origemRequisitante,
+      );
+
+  /// Cópia com o CPF preenchido (a coluna é privada: o app lê o do próprio pelo servidor).
+  ColaboradorModel comCpf(String? novoCpf) => ColaboradorModel(
+        id: id,
+        matricula: matricula,
+        nome: nome,
+        setor: setor,
+        cargo: cargo,
+        cpf: novoCpf ?? cpf,
+        dataNascimento: dataNascimento,
+        dataAdmissao: dataAdmissao,
+        supervisorId: supervisorId,
+        fotoUrl: fotoUrl,
+        apelido: apelido,
+        clienteSap: clienteSap,
+        codCentro: codCentro,
+        empresa: empresa,
+        ehGestor: ehGestor,
+        branch: branch,
+        demitido: demitido,
+        origemRequisitante: origemRequisitante,
+      );
+
   factory ColaboradorModel.fromJson(Map<String, dynamic> json) {
     return ColaboradorModel(
       id: json['id'] as int,
@@ -100,6 +145,17 @@ class ColaboradorModel {
   String get primeiroNome => (apelido != null && apelido!.trim().isNotEmpty)
       ? apelido!.trim()
       : nome.split(' ').first;
+
+  /// Anos completos de empresa, a partir de [dataAdmissao] (mesma regra do painel web).
+  int? get anosDeEmpresa {
+    if (dataAdmissao == null) return null;
+    final d = DateTime.tryParse(dataAdmissao!);
+    if (d == null) return null;
+    final now = DateTime.now();
+    var anos = now.year - d.year;
+    if (now.month < d.month || (now.month == d.month && now.day < d.day)) anos--;
+    return anos < 0 ? 0 : anos;
+  }
 
   /// Formata data de admissão para exibição (yyyy-mm-dd → dd/mm/yyyy)
   String? get dataAdmissaoFormatada {
