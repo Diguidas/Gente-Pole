@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/app_theme.dart';
 import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
+import 'ponto_batidas_dialog.dart';
 
 class MinhaEquipeScreen extends StatefulWidget {
   const MinhaEquipeScreen({super.key});
@@ -698,6 +699,18 @@ class _DadosColaboradorDialogState extends State<_DadosColaboradorDialog> {
                       ],
                     ],
                   ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => showDialog(
+                    context: context,
+                    builder: (_) => PontoBatidasDialog(colaboradorId: c.id, nome: nome),
+                  ),
+                  icon: const Icon(Icons.access_time_rounded, size: 18),
+                  label: const Text('Ver ponto'),
                 ),
               ),
             ],

@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:gentepole/core/app_theme.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -31,9 +33,29 @@ class _AssinaturaPad extends StatefulWidget {
 
 class _AssinaturaPadState extends State<_AssinaturaPad> {
   final List<List<Offset>> _tracos = [];
-  Size _areaSize = const Size(600, 300);
 
   bool get _temAssinatura => _tracos.any((t) => t.length > 1);
+
+  @override
+  void initState() {
+    super.initState();
+    // Assinar na horizontal: o quadro fica largo (como o papel) e a assinatura sai direita.
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+  }
+
+  @override
+  void dispose() {
+    // Volta para em pé (no iPhone o app inteiro é só em pé).
+    SystemChrome.setPreferredOrientations(
+      defaultTargetPlatform == TargetPlatform.iOS
+          ? [DeviceOrientation.portraitUp]
+          : [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown],
+    );
+    super.dispose();
+  }
 
   Future<void> _confirmar() async {
     if (!_temAssinatura) {
@@ -42,10 +64,29 @@ class _AssinaturaPadState extends State<_AssinaturaPad> {
       );
       return;
     }
-    // Renderiza em PNG 600x250, escalando do tamanho real da área.
+    // Renderiza em PNG 600x250. A área de desenho é "em pé" (formato do
+    // celular), então esticar a área inteira para 600x250 achatava e
+    // distorcia a assinatura. Em vez disso, enquadra só o que foi desenhado,
+    // com a MESMA escala nos dois eixos (sem deformar) e centralizado.
     const alvo = Size(600, 250);
-    final sx = alvo.width / _areaSize.width;
-    final sy = alvo.height / _areaSize.height;
+    const margem = 20.0;
+    double minX = double.infinity, minY = double.infinity;
+    double maxX = -double.infinity, maxY = -double.infinity;
+    for (final t in _tracos) {
+      for (final o in t) {
+        if (o.dx < minX) minX = o.dx;
+        if (o.dy < minY) minY = o.dy;
+        if (o.dx > maxX) maxX = o.dx;
+        if (o.dy > maxY) maxY = o.dy;
+      }
+    }
+    final w = (maxX - minX).clamp(1.0, double.infinity);
+    final h = (maxY - minY).clamp(1.0, double.infinity);
+    final escala = ((alvo.width - 2 * margem) / w)
+        .clamp(0.0, (alvo.height - 2 * margem) / h)
+        .clamp(0.0, 3.0);
+    final dx = (alvo.width - w * escala) / 2 - minX * escala;
+    final dy = (alvo.height - h * escala) / 2 - minY * escala;
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     canvas.drawRect(Offset.zero & alvo, Paint()..color = Colors.white);
@@ -57,9 +98,9 @@ class _AssinaturaPadState extends State<_AssinaturaPad> {
       ..style = PaintingStyle.stroke;
     for (final t in _tracos) {
       if (t.length < 2) continue;
-      final p = Path()..moveTo(t.first.dx * sx, t.first.dy * sy);
+      final p = Path()..moveTo(t.first.dx * escala + dx, t.first.dy * escala + dy);
       for (final o in t.skip(1)) {
-        p.lineTo(o.dx * sx, o.dy * sy);
+        p.lineTo(o.dx * escala + dx, o.dy * escala + dy);
       }
       canvas.drawPath(p, paint);
     }
@@ -106,7 +147,6 @@ class _AssinaturaPadState extends State<_AssinaturaPad> {
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(14),
                     child: LayoutBuilder(builder: (context, c) {
-                      _areaSize = Size(c.maxWidth, c.maxHeight);
                       return Stack(
                         children: [
                           Positioned(

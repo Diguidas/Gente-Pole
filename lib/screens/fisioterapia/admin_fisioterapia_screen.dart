@@ -382,8 +382,8 @@ class _SessaoCard extends StatelessWidget {
       };
 
   String get _statusLabel => switch (sessao.status) {
-        'VEIO' => 'Presente',
-        'NAO_VEIO' => 'Faltou',
+        'VEIO' => 'Compareceu',
+        'NAO_VEIO' => 'Não Compareceu',
         _ => 'Pendente',
       };
 
@@ -497,7 +497,7 @@ class _SessaoCard extends StatelessWidget {
                   child: OutlinedButton.icon(
                     onPressed: onNaoVeio,
                     icon: const Icon(Icons.close_rounded, size: 16, color: AppColors.erro),
-                    label: const Text('Não veio',
+                    label: const Text('Não compareceu',
                         style: TextStyle(fontSize: 13, color: AppColors.erro, fontWeight: FontWeight.w600)),
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: AppColors.erro),
@@ -511,7 +511,7 @@ class _SessaoCard extends StatelessWidget {
                   child: ElevatedButton.icon(
                     onPressed: onVeio,
                     icon: const Icon(Icons.check_rounded, size: 16, color: Colors.white),
-                    label: const Text('Presente',
+                    label: const Text('Compareceu',
                         style: TextStyle(fontSize: 13, color: Colors.white, fontWeight: FontWeight.w600)),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.sucesso,

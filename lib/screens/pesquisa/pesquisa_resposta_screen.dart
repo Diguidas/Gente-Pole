@@ -43,6 +43,46 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
   final Map<int, String> _motivosNao = {};
   final Map<int, TextEditingController> _motivoControllers = {};
 
+  // Matriz com `pedir_motivo_linhas`: pergunta_id → {linha → motivo}.
+  final Map<int, Map<String, String>> _motivosLinhas = {};
+  final Map<String, TextEditingController> _motivoLinhaControllers = {};
+
+  // Justificativa da resposta (qualquer tipo de pergunta com `pedir_justificativa`).
+  final Map<int, String> _justificativas = {};
+  final Map<int, TextEditingController> _justCtrls = {};
+
+  bool _temResposta(int id) {
+    final v = _respostas[id];
+    if (v == null) return false;
+    if (v is String) return v.trim().isNotEmpty;
+    if (v is Iterable) return v.isNotEmpty;
+    if (v is Map) return v.isNotEmpty;
+    return true;
+  }
+
+  // Seções ("blocos"): índice da seção atual entre as seções distintas.
+  int _secaoIdx = 0;
+  final _scroll = ScrollController();
+
+  int _secaoDe(Map<String, dynamic> p) => (p['secao'] as num?)?.toInt() ?? 1;
+
+  List<int> get _secoes =>
+      ({for (final p in _perguntas) _secaoDe(p)}.toList()..sort());
+
+  List<Map<String, dynamic>> get _perguntasVisiveis {
+    final s = _secoes;
+    if (s.length <= 1) return _perguntas;
+    final atual = s[_secaoIdx.clamp(0, s.length - 1)];
+    return _perguntas.where((p) => _secaoDe(p) == atual).toList();
+  }
+
+  bool get _ultimaSecao => _secaoIdx >= _secoes.length - 1;
+
+  void _irParaSecao(int idx) {
+    setState(() => _secaoIdx = idx);
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
   // ── Gate de opt-in ────────────────────────────────────────────────
   bool? _optInRespondeu;
   bool _enviandoRecusa = false;
@@ -70,6 +110,13 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
     for (final c in _textoControllers.values) {
       c.dispose();
     }
+    for (final c in _motivoLinhaControllers.values) {
+      c.dispose();
+    }
+    for (final c in _justCtrls.values) {
+      c.dispose();
+    }
+    _scroll.dispose();
     _motivoRecusaCtrl.dispose();
     super.dispose();
   }
@@ -107,6 +154,10 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
           for (final e in _respostas.entries) '${e.key}': _codificar(e.value)
         },
         'm': {for (final e in _motivosNao.entries) '${e.key}': e.value},
+        'ml': {
+          for (final e in _motivosLinhas.entries) '${e.key}': e.value
+        },
+        'j': {for (final e in _justificativas.entries) '${e.key}': e.value},
       };
 
   /// Salva no servidor (vale em outro aparelho e no web).
@@ -141,6 +192,16 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
     (m['m'] as Map?)?.forEach((k, v) {
       final id = int.tryParse('$k');
       if (id != null && ids.contains(id)) _motivosNao[id] = '$v';
+    });
+    (m['ml'] as Map?)?.forEach((k, v) {
+      final id = int.tryParse('$k');
+      if (id != null && ids.contains(id) && v is Map) {
+        _motivosLinhas[id] = {for (final e in v.entries) '${e.key}': '${e.value}'};
+      }
+    });
+    (m['j'] as Map?)?.forEach((k, v) {
+      final id = int.tryParse('$k');
+      if (id != null && ids.contains(id)) _justificativas[id] = '$v';
     });
     if (_respostas.isNotEmpty) {
       _rascunhoRestaurado = true;
@@ -202,8 +263,8 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
     }
   }
 
-  bool _validarObrigatorias() {
-    for (final p in _perguntas) {
+  bool _validarObrigatorias([List<Map<String, dynamic>>? lista]) {
+    for (final p in lista ?? _perguntas) {
       final obrigatoria = p['obrigatoria'] as bool? ?? true;
       final id = p['id'] as int;
       final tipo = p['tipo'] as String? ?? 'texto_livre';
@@ -213,6 +274,26 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
           p['pedir_motivo_se_nao'] == true &&
           valor == false &&
           (_motivosNao[id] ?? '').trim().isEmpty) {
+        return false;
+      }
+
+      // Matriz com motivo obrigatório: toda linha respondida precisa do porquê.
+      if (tipo == 'escala_matriz' &&
+          p['pedir_motivo_linhas'] == true &&
+          p['motivo_linhas_obrigatorio'] == true) {
+        final mapa = (valor as Map?) ?? {};
+        for (final linha in mapa.keys) {
+          if ((_motivosLinhas[id]?['$linha'] ?? '').trim().isEmpty) {
+            return false;
+          }
+        }
+      }
+
+      // Justificativa obrigatória: toda pergunta respondida precisa do texto.
+      if (p['pedir_justificativa'] == true &&
+          p['justificativa_obrigatoria'] == true &&
+          _temResposta(id) &&
+          (_justificativas[id] ?? '').trim().isEmpty) {
         return false;
       }
 
@@ -232,6 +313,24 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
       }
     }
     return true;
+  }
+
+  /// Avança para a próxima seção, conferindo as obrigatórias da atual.
+  void _proxima() {
+    if (!_validarObrigatorias(_perguntasVisiveis)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Responda todas as perguntas obrigatórias desta parte.',
+            style: AppTextStyles.corpoNormal.copyWith(color: Colors.white),
+          ),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    _irParaSecao(_secaoIdx + 1);
   }
 
   Future<void> _enviar() async {
@@ -257,6 +356,8 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
       anonima: widget.anonima,
       respostas: _respostas,
       motivosNao: _motivosNao,
+      motivosLinhas: _motivosLinhas,
+      justificativas: _justificativas,
     );
 
     if (!mounted) return;
@@ -343,14 +444,6 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
                                 style: AppTextStyles.corpoBranco
                                     .copyWith(color: AppColors.brancoOp80),
                               ),
-                            if ((widget.descricao ?? '').trim().isNotEmpty)
-                              Text(
-                                widget.descricao!.trim(),
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTextStyles.corpoBranco
-                                    .copyWith(color: AppColors.brancoOp80),
-                              ),
                           ],
                         ),
                       ),
@@ -390,31 +483,68 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
                                   ),
                                 ),
                               Expanded(
-                                child: ListView.separated(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      16, 24, 16, 16),
-                                  itemCount: _perguntas.length +
-                                      (_temBanner ? 1 : 0),
-                                  separatorBuilder: (_, __) =>
-                                      const SizedBox(height: 16),
-                                  itemBuilder: (context, i) {
-                                    if (_temBanner) {
-                                      if (i == 0) return _bannerPesquisa();
-                                      i -= 1;
-                                    }
-                                    return _cardPergunta(_perguntas[i], i);
-                                  },
-                                ),
+                                child: Builder(builder: (context) {
+                                  final visiveis = _perguntasVisiveis;
+                                  final primeira = _secaoIdx == 0;
+                                  final comBanner = _temBanner && primeira;
+                                  final comDescricao = _temDescricao && primeira;
+                                  return ListView.separated(
+                                    controller: _scroll,
+                                    padding: const EdgeInsets.fromLTRB(
+                                        16, 24, 16, 16),
+                                    itemCount: visiveis.length +
+                                        (comBanner ? 1 : 0) +
+                                        (comDescricao ? 1 : 0),
+                                    separatorBuilder: (_, __) =>
+                                        const SizedBox(height: 16),
+                                    itemBuilder: (context, i) {
+                                      if (comBanner) {
+                                        if (i == 0) return _bannerPesquisa();
+                                        i -= 1;
+                                      }
+                                      if (comDescricao) {
+                                        if (i == 0) return _descricaoPesquisa();
+                                        i -= 1;
+                                      }
+                                      final p = visiveis[i];
+                                      return _cardPergunta(
+                                          p, _perguntas.indexOf(p));
+                                    },
+                                  );
+                                }),
                               ),
                               // Botão enviar
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(
                                     16, 8, 16, 24),
-                                child: SizedBox(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (_secoes.length > 1) ...[
+                                      Text(
+                                        'Parte ${_secaoIdx + 1} de ${_secoes.length}',
+                                        style: AppTextStyles.corpoMinimo
+                                            .copyWith(
+                                                color: AppColors.cinzaTexto),
+                                      ),
+                                      if (_secaoIdx > 0)
+                                        TextButton(
+                                          onPressed: () =>
+                                              _irParaSecao(_secaoIdx - 1),
+                                          child: Text('Voltar',
+                                              style: AppTextStyles.corpoNormal
+                                                  .copyWith(
+                                                      color:
+                                                          AppColors.magenta)),
+                                        ),
+                                    ],
+                                    SizedBox(
                                   width: double.infinity,
                                   height: 54,
                                   child: ElevatedButton(
-                                    onPressed: _enviando ? null : _enviar,
+                                    onPressed: _enviando
+                                        ? null
+                                        : (_ultimaSecao ? _enviar : _proxima),
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: AppColors.magenta,
                                       shape: RoundedRectangleBorder(
@@ -432,11 +562,15 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
                                             ),
                                           )
                                         : Text(
-                                            'Enviar respostas',
+                                            _ultimaSecao
+                                                ? 'Enviar respostas'
+                                                : 'Próximo',
                                             style:
                                                 AppTextStyles.botaoPrimario,
                                           ),
                                   ),
+                                ),
+                                  ],
                                 ),
                               ),
                             ],
@@ -566,6 +700,32 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
 
   bool get _temBanner => (widget.imagemUrl ?? '').trim().isNotEmpty;
 
+  bool get _temDescricao => (widget.descricao ?? '').trim().isNotEmpty;
+
+  /// Descrição completa da pesquisa (antes ficava cortada em 3 linhas no
+  /// cabeçalho). Rola junto com as perguntas.
+  Widget _descricaoPesquisa() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Text(
+        widget.descricao!.trim(),
+        style: AppTextStyles.corpoNormal.copyWith(color: AppColors.cinzaTexto),
+      ),
+    );
+  }
+
   /// Imagem de topo da pesquisa (opcional), cadastrada no admin.
   Widget _bannerPesquisa() {
     return ClipRRect(
@@ -667,10 +827,41 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
               escalaMax,
               escalaLinhas,
               escalaColunas,
+              p['pedir_motivo_linhas'] == true,
+              p['motivo_linhas_obrigatorio'] == true,
             ),
           if (tipo == 'sim_nao')
             _respostaSimNao(id, p['pedir_motivo_se_nao'] == true),
+          if (p['pedir_justificativa'] == true && _temResposta(id))
+            _campoJustificativa(p),
         ],
+      ),
+    );
+  }
+
+
+  /// Campo de justificativa, para qualquer tipo de pergunta com `pedir_justificativa`.
+  Widget _campoJustificativa(Map<String, dynamic> p) {
+    final id = p['id'] as int;
+    final obrig = p['justificativa_obrigatoria'] == true;
+    _justCtrls[id] ??= TextEditingController(text: _justificativas[id]);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: TextField(
+        controller: _justCtrls[id],
+        maxLines: 3,
+        maxLength: 500,
+        onChanged: (v) {
+          _justificativas[id] = v;
+          _agendarRascunho();
+        },
+        decoration: InputDecoration(
+          hintText: obrig ? 'Justifique sua resposta *' : 'Justifique sua resposta (opcional)',
+          filled: true,
+          fillColor: Colors.grey.shade100,
+          border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+        ),
       ),
     );
   }
@@ -922,8 +1113,10 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
     int min,
     int max,
     List<String> linhas,
-    List<String> colunas,
-  ) {
+    List<String> colunas, [
+    bool pedirMotivo = false,
+    bool motivoObrigatorio = false,
+  ]) {
     final niveis = List.generate(max - min + 1, (i) => min + i);
     final valores = (_respostas[id] as Map<String, String>?) ?? <String, String>{};
     _respostas[id] ??= valores;
@@ -995,6 +1188,34 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
                   );
                 }),
               ),
+              if (pedirMotivo && valores[linha] != null) ...[
+                const SizedBox(height: 10),
+                Builder(builder: (_) {
+                  final chave = '$id|$linha';
+                  final ctrl = _motivoLinhaControllers.putIfAbsent(
+                      chave,
+                      () => TextEditingController(
+                          text: _motivosLinhas[id]?[linha] ?? ''));
+                  return TextField(
+                    controller: ctrl,
+                    maxLines: 2,
+                    onChanged: (v) {
+                      (_motivosLinhas[id] ??= {})[linha] = v;
+                      _agendarRascunho();
+                    },
+                    decoration: InputDecoration(
+                      hintText: motivoObrigatorio
+                          ? 'Por quê? *'
+                          : 'Por quê? (opcional)',
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none),
+                    ),
+                  );
+                }),
+              ],
             ],
           ),
         );

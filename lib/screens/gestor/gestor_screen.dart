@@ -7,6 +7,9 @@ import 'minha_equipe_screen.dart';
 import 'solicitacoes_gestor_screen.dart';
 import 'facilites_gestor_screen.dart';
 import 'exames_gestor_screen.dart';
+import '../ferias/ferias_gestor_screen.dart';
+import '../../services/api_service_custo_equipe.dart';
+import 'custo_equipe_gestor_screen.dart';
 import 'candidaturas_gestor_screen.dart';
 import '../performance/performance_gestor_screen.dart';
 
@@ -26,6 +29,8 @@ class _GestorScreenState extends State<GestorScreen> {
   final _api = ApiService();
   bool _loading = true;
   Set<String> _bloqueadas = {};
+  bool _feriasAtiva = false;
+  bool _custoEquipeAtivo = false;
 
   @override
   void initState() {
@@ -35,9 +40,13 @@ class _GestorScreenState extends State<GestorScreen> {
 
   Future<void> _carregar() async {
     final bloqueadas = await _api.listarFuncionalidadesGestorBloqueadas();
+    final feriasAtiva = await _api.feriasGestorAtiva();
+    final custoAtivo = await _api.custoEquipeDisponivel();
     if (!mounted) return;
     setState(() {
       _bloqueadas = bloqueadas;
+      _feriasAtiva = feriasAtiva;
+      _custoEquipeAtivo = custoAtivo;
       _loading = false;
     });
   }
@@ -202,6 +211,38 @@ class _GestorScreenState extends State<GestorScreen> {
                                     MaterialPageRoute(
                                       builder: (_) =>
                                           const FacilitesGestorScreen(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                              ],
+
+                              if (_custoEquipeAtivo && !widget.apenasVagas) ...[
+                                _BotaoGestor(
+                                  icone: Icons.payments_outlined,
+                                  titulo: 'Custo da Equipe',
+                                  subtitulo: 'Folha da sua equipe: custo, variação e detalhe por evento',
+                                  cor: const Color(0xFF0F766E),
+                                  onTap: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const CustoEquipeGestorScreen(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                              ],
+
+                              if (_feriasAtiva && !widget.apenasVagas) ...[
+                                _BotaoGestor(
+                                  icone: Icons.beach_access_outlined,
+                                  titulo: 'Gestão de Férias',
+                                  subtitulo: 'Veja os prazos e programe as férias da equipe',
+                                  cor: const Color(0xFF0EA5E9),
+                                  onTap: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const FeriasGestorScreen(),
                                     ),
                                   ),
                                 ),

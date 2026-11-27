@@ -181,81 +181,6 @@ class _AdminMassoterapiaScreenState extends State<AdminMassoterapiaScreen> {
     }
   }
 
-  // ── Fluxo de substituição: pede a matrícula de quem foi de fato ──────────────
-  Future<void> _abrirSubstituicao(Map<String, dynamic> ag) async {
-    final matriculaCtrl = TextEditingController();
-    final matricula = await showDialog<String>(
-      context: context,
-      builder: (_) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Substituição'),
-        content: TextField(
-          controller: matriculaCtrl,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Matrícula de quem foi',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: (v) => Navigator.pop(context, v.trim()),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.magenta),
-            onPressed: () => Navigator.pop(context, matriculaCtrl.text.trim()),
-            child: const Text('Buscar'),
-          ),
-        ],
-      ),
-    );
-    if (matricula == null || matricula.isEmpty || !mounted) return;
-
-    final empresaAtual = ApiService().colaboradorAtual?.empresa;
-    if (empresaAtual == null) return;
-    final colaborador = await ApiService()
-        .buscarColaboradorPorMatricula(matricula, empresaAtual);
-    if (!mounted) return;
-    if (colaborador == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Colaborador não encontrado para essa matrícula.'),
-          backgroundColor: AppColors.erro,
-        ),
-      );
-      return;
-    }
-
-    final confirmar = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Confirmar substituição'),
-        content: Text(
-          '${colaborador.nome}\n${colaborador.setor ?? '—'}\n\n'
-          'Vai assinar no lugar de ${ag['nome']}?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.sucesso),
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Confirmar e assinar'),
-          ),
-        ],
-      ),
-    );
-    if (confirmar != true) return;
-
-    await _escolherModo(ag, substituto: colaborador);
-  }
-
   // ── Como o colaborador vai assinar? ─────────────────────────────────────────
   Future<void> _escolherModo(Map<String, dynamic> ag,
       {ColaboradorModel? substituto}) async {
@@ -510,8 +435,7 @@ class _AdminMassoterapiaScreenState extends State<AdminMassoterapiaScreen> {
                           onDesfazerPedido: () => _desfazerPedido(_agendamentos[i]),
                           onFoto: () => _tirarFoto(_agendamentos[i]),
                           onNaoVeio: () => _marcarNaoVeio(_agendamentos[i]),
-                          onSubstituicao: () =>
-                              _abrirSubstituicao(_agendamentos[i]),
+                          dia: _dataSelecionada,
                         ),
                       ),
           ),
@@ -631,16 +555,18 @@ class _AgendamentoCard extends StatelessWidget {
   final Map<String, dynamic> agendamento;
   final VoidCallback onVeio;
   final VoidCallback onNaoVeio;
-  final VoidCallback onSubstituicao;
   final VoidCallback onAssinarAqui;
   final VoidCallback onDesfazerPedido;
   final VoidCallback onFoto;
+
+  /// Dia do atendimento (para só liberar "Veio/Não veio" depois da hora).
+  final DateTime dia;
 
   const _AgendamentoCard({
     required this.agendamento,
     required this.onVeio,
     required this.onNaoVeio,
-    required this.onSubstituicao,
+    required this.dia,
     required this.onAssinarAqui,
     required this.onDesfazerPedido,
     required this.onFoto,
@@ -663,8 +589,8 @@ class _AgendamentoCard extends StatelessWidget {
       };
 
   String get _statusLabel => switch (_status) {
-        'VEIO' => 'Presente',
-        'NAO_VEIO' => 'Faltou',
+        'VEIO' => 'Compareceu',
+        'NAO_VEIO' => 'Não Compareceu',
         'ALTERADO' => 'Alterado',
         _ => 'Pendente',
       };
@@ -674,6 +600,16 @@ class _AgendamentoCard extends StatelessWidget {
       agendamento['substituto_matricula'] as String?;
 
   bool get _pendente => _status == 'AGENDADO';
+
+  /// Só dá para marcar "Veio / Não veio" a partir do horário marcado
+  /// (hora de Brasília, como no resto do módulo).
+  bool get _horaChegou {
+    final p = _horario.split(':');
+    final inicio = DateTime.utc(dia.year, dia.month, dia.day,
+        int.tryParse(p[0]) ?? 0, int.tryParse(p.length > 1 ? p[1] : '0') ?? 0);
+    final agora = DateTime.now().toUtc().subtract(const Duration(hours: 3));
+    return !agora.isBefore(inicio);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -885,8 +821,24 @@ class _AgendamentoCard extends StatelessWidget {
               ]),
             ],
 
-            // ── Botões de ação (apenas se pendente) ────────────────────────
-            if (_pendente && !_aguardando) ...[
+            // ── Antes do horário: ainda não dá para marcar ─────────────────
+            if (_pendente && !_aguardando && !_horaChegou) ...[
+              const SizedBox(height: 12),
+              Row(children: [
+                const Icon(Icons.schedule_rounded,
+                    size: 15, color: AppColors.cinzaTexto),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                      'Disponível para marcar a partir das $_horario.',
+                      style: const TextStyle(
+                          fontSize: 12, color: AppColors.cinzaTexto)),
+                ),
+              ]),
+            ],
+
+            // ── Botões de ação (apenas se pendente e já na hora) ───────────
+            if (_pendente && !_aguardando && _horaChegou) ...[
               const SizedBox(height: 14),
               Row(
                 children: [
@@ -895,7 +847,7 @@ class _AgendamentoCard extends StatelessWidget {
                       onPressed: onNaoVeio,
                       icon: const Icon(Icons.close_rounded,
                           size: 16, color: AppColors.erro),
-                      label: const Text('Não veio',
+                      label: const Text('Não compareceu',
                           style: TextStyle(
                               fontSize: 13,
                               color: AppColors.erro,
@@ -914,7 +866,7 @@ class _AgendamentoCard extends StatelessWidget {
                       onPressed: onVeio,
                       icon: const Icon(Icons.draw_outlined,
                           size: 16, color: Colors.white),
-                      label: const Text('Atendido',
+                      label: const Text('Compareceu',
                           style: TextStyle(
                               fontSize: 13,
                               color: Colors.white,
@@ -928,26 +880,6 @@ class _AgendamentoCard extends StatelessWidget {
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: onSubstituicao,
-                  icon: const Icon(Icons.sync_alt_rounded,
-                      size: 16, color: AppColors.magenta),
-                  label: const Text('Substituição (foi outra pessoa)',
-                      style: TextStyle(
-                          fontSize: 13,
-                          color: AppColors.magenta,
-                          fontWeight: FontWeight.w600)),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: AppColors.magenta),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10)),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                  ),
-                ),
               ),
             ],
           ],

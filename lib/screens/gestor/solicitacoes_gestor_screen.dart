@@ -7,6 +7,7 @@ import '../../services/api_service.dart';
 import '../solicitacoes/solicitacoes_screen.dart'
     show PayloadSolicitacaoView, codigoSolicitacao, nomeTipoSolicitacao, tituloComCodigo;
 import 'solicitacoes_gestor_formularios.dart';
+import 'liberacao_saida_dialog.dart';
 
 // Só pra exibir o histórico corretamente — não controla o que pode ser
 // criado (isso é _labelTipoSolicitacaoGestor, o grid de "novo pedido").
@@ -21,12 +22,14 @@ const Map<String, String> _labelTipoSolicitacaoAprovacao = {
 // Uber, Uber Fixo, Móveis Administrativos e Rota diária do gestor ficam na
 // tela Facilites (facilites_gestor_screen.dart), como no web.
 const Map<String, String> _labelTipoSolicitacaoGestor = {
+  'liberacao_saida': 'Aprovar Liberação',
   'adesao_beneficio': 'Adesão de Benefício',
   'swile': 'Swile',
   'adiantamento_13': 'Adiantamento de 13º',
 };
 
 const Map<String, IconData> _iconeTipoSolicitacaoGestor = {
+  'liberacao_saida': Icons.exit_to_app_rounded,
   'adesao_beneficio': Icons.card_giftcard_outlined,
   'swile': Icons.card_giftcard_outlined,
   'adiantamento_13': Icons.payments_outlined,
@@ -50,6 +53,7 @@ class _SolicitacoesGestorScreenState extends State<SolicitacoesGestorScreen> {
   bool _loading = true;
   List<Map<String, dynamic>> _todas = [];
   List<ColaboradorModel> _equipe = [];
+  List<Map<String, dynamic>> _liberacoes = []; // liberações de saída que o líder aprovou
 
   @override
   void initState() {
@@ -80,8 +84,13 @@ class _SolicitacoesGestorScreenState extends State<SolicitacoesGestorScreen> {
     final todas = porId.values.toList()
       ..sort((a, b) =>
           (b['criado_em'] as String).compareTo(a['criado_em'] as String));
+    List<Map<String, dynamic>> liberacoes = [];
+    try {
+      liberacoes = await _api.liberacoesSaidaDoGestor();
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
+      _liberacoes = liberacoes;
       _equipe = equipe;
       _todas = todas;
       _loading = false;
@@ -100,13 +109,68 @@ class _SolicitacoesGestorScreenState extends State<SolicitacoesGestorScreen> {
     final enviado = await showDialog<bool>(
       context: context,
       builder: (_) => switch (tipo) {
+        'liberacao_saida' => DialogLiberacaoSaida(equipe: _equipe, api: _api),
         'adesao_beneficio' =>
           DialogAdesaoBeneficio(gestor: gestor, equipe: _equipe, api: _api),
         'swile' => DialogSwile(gestor: gestor, equipe: _equipe, api: _api),
         _ => DialogAdiantamento13(gestor: gestor, equipe: _equipe, api: _api),
       },
     );
-    if (enviado == true) _carregar();
+    if (enviado == true) {
+      if (tipo == 'liberacao_saida' && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Liberação aprovada. A portaria já consegue ver.'),
+          backgroundColor: AppColors.sucesso,
+        ));
+      }
+      _carregar();
+    }
+  }
+
+  Widget _cartaoLiberacao(Map<String, dynamic> l) {
+    final d = DateTime.tryParse('${l['data']}');
+    final hoje = DateTime.now();
+    final passou = d != null && DateTime(d.year, d.month, d.day).isBefore(DateTime(hoje.year, hoje.month, hoje.day));
+    final h = '${l['horario'] ?? ''}';
+    final dia = d == null
+        ? ''
+        : '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(children: [
+        const Icon(Icons.exit_to_app_rounded, color: AppColors.laranja),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${l['colaborador_nome']}', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w700)),
+            Text(
+                '$dia${h.length >= 5 ? ' às ${h.substring(0, 5)}' : ''}'
+                '${('${l['motivo'] ?? ''}').isEmpty ? '' : ' · ${l['motivo']}'}',
+                style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.cinzaTexto)),
+          ]),
+        ),
+        if (!passou)
+          TextButton(
+            onPressed: () async {
+              try {
+                await _api.liberacaoSaidaCancelar((l['id'] as num).toInt());
+                _carregar();
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Não foi possível cancelar: $e')));
+                }
+              }
+            },
+            child: Text('Cancelar', style: GoogleFonts.poppins(fontSize: 12, color: AppColors.erro)),
+          ),
+      ]),
+    );
   }
 
   Future<void> _aprovar(Map<String, dynamic> s) async {
@@ -203,6 +267,11 @@ class _SolicitacoesGestorScreenState extends State<SolicitacoesGestorScreen> {
                       delegate: SliverChildListDelegate([
                         _tituloSecao('Abrir um novo pedido'),
                         _gridNovoPedido(),
+                        if (_liberacoes.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          _tituloSecao('Liberações de saída que você aprovou (${_liberacoes.length})'),
+                          for (final l in _liberacoes.take(10)) _cartaoLiberacao(l),
+                        ],
                         if (pendentes.isNotEmpty) ...[
                           const SizedBox(height: 24),
                           _tituloSecao(

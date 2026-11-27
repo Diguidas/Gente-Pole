@@ -18,9 +18,26 @@ class Matriz9BoxEquipeCard extends StatefulWidget {
 class _Matriz9BoxEquipeCardState extends State<Matriz9BoxEquipeCard> {
   final _api = ApiService();
   bool _loading = true;
-  List<Map<String, dynamic>> _avaliacoes = [];
+  // Desligado: só quem tem você como líder direto. Ligado: toda a equipe abaixo.
+  bool _todaEquipe = false;
+  List<Map<String, dynamic>> _todas = []; // concluídas de todos os ciclos
+  Map<int, String> _nomesCiclos = {};
+  int? _cicloSel;
   Map<int, Map<String, int>> _pesos = {};
   Map<String, String> _legendas = {};
+
+  List<int> get _ciclosComDados {
+    final ids = _todas
+        .map((a) => (a['ciclo_id'] as num?)?.toInt())
+        .whereType<int>()
+        .toSet()
+        .toList();
+    ids.sort((a, b) => b.compareTo(a));
+    return ids;
+  }
+
+  List<Map<String, dynamic>> get _avaliacoes =>
+      _todas.where((a) => (a['ciclo_id'] as num?)?.toInt() == _cicloSel).toList();
 
   @override
   void initState() {
@@ -32,7 +49,16 @@ class _Matriz9BoxEquipeCardState extends State<Matriz9BoxEquipeCard> {
     try {
       final setores = await _api.buscarSetoresEfetivosDoGestor();
       final avaliacoes = await _api.listarAvaliacoesMatrizEquipe(setores,
-          responsavelId: _api.colaboradorAtual?.id);
+          responsavelId: _api.colaboradorAtual?.id,
+          apenasDiretos: !_todaEquipe,
+          todosCiclos: true);
+      Map<int, String> nomes = {};
+      try {
+        nomes = {
+          for (final c in await _api.listarCiclosAvaliacao())
+            (c['id'] as num).toInt(): '${c['nome'] ?? 'Ciclo'}'
+        };
+      } catch (_) {}
       final ids = avaliacoes
           .map((a) => a['template_id'] as int?)
           .whereType<int>()
@@ -49,7 +75,12 @@ class _Matriz9BoxEquipeCardState extends State<Matriz9BoxEquipeCard> {
       ]);
       if (!mounted) return;
       setState(() {
-        _avaliacoes = avaliacoes;
+        _todas = avaliacoes;
+        _nomesCiclos = nomes;
+        final idsC = _ciclosComDados;
+        if (_cicloSel == null || !idsC.contains(_cicloSel)) {
+          _cicloSel = idsC.isEmpty ? null : idsC.first;
+        }
         // Pesos do ciclo (chave negativa) convivem com os do template.
         _pesos = {
           ...r[0] as Map<int, Map<String, int>>,
@@ -91,15 +122,57 @@ class _Matriz9BoxEquipeCardState extends State<Matriz9BoxEquipeCard> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Matriz 9Box da equipe',
-              style: GoogleFonts.poppins(
-                  fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
+          Row(children: [
+            Expanded(
+              child: Text('Matriz 9Box da equipe',
+                  style: GoogleFonts.poppins(
+                      fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
+            ),
+            Text('Toda a equipe',
+                style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
+            Switch(
+              value: _todaEquipe,
+              activeColor: AppColors.laranja,
+              onChanged: (v) {
+                setState(() {
+                  _todaEquipe = v;
+                  _loading = true;
+                });
+                _carregar();
+              },
+            ),
+          ]),
           const SizedBox(height: 4),
           Text(
               _avaliacoes.isEmpty
                   ? 'Nenhuma avaliação concluída ainda. Quando você concluir avaliações, os colaboradores aparecem na matriz.'
-                  : 'Toque num quadrante para ver a descrição e as pessoas.',
+                  : (_todaEquipe
+                      ? 'Toda a equipe abaixo de você, em todos os níveis. Toque num quadrante para ver as pessoas.'
+                      : 'Só quem tem você como líder direto. Ligue "Toda a equipe" para ver todos os níveis.'),
               style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.cinzaTexto)),
+          if (_ciclosComDados.length > 1) ...[
+            const SizedBox(height: 10),
+            DropdownButtonFormField<int>(
+              value: _cicloSel,
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: 'Ciclo',
+                isDense: true,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              items: [
+                for (final id in _ciclosComDados)
+                  DropdownMenuItem(
+                    value: id,
+                    child: Text(
+                        '${_nomesCiclos[id] ?? 'Ciclo $id'} (${_todas.where((a) => (a['ciclo_id'] as num?)?.toInt() == id).length} avaliados)',
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.poppins(fontSize: 13)),
+                  ),
+              ],
+              onChanged: (v) => setState(() => _cicloSel = v),
+            ),
+          ],
           const SizedBox(height: 14),
           Grid9Box(
             avaliacoes: _avaliacoes,

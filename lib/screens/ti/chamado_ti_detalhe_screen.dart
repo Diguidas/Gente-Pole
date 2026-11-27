@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -25,6 +26,29 @@ bool tiSemRetorno(Map<String, dynamic>? info) =>
 
 bool tiTemTagReaberto(Map<String, dynamic>? info) =>
     ((info?['tags'] as String?) ?? '').split(';').any((t) => tiNormEstado(t) == 'reaberto');
+
+/// Cor própria de algumas etapas: Em Andamento verde, Em Correção amarelo.
+Color? tiCorPorNomeEtapa(String etapa) {
+  final n = tiNormEstado(etapa);
+  if (n.contains('andamento')) return const Color(0xFF16A34A);
+  if (n.contains('correcao')) return const Color(0xFFD4A017);
+  return null;
+}
+
+/// Etapa em que o chamado depende do solicitante → tipo da pendência
+/// ('def_usuario' | 'validacao'); null nas demais.
+String? tiTipoPendenciaDaEtapa(String? coluna) {
+  final n = tiNormEstado(coluna);
+  if (n.contains('aguard') && n.contains('def')) return 'def_usuario';
+  if (n.contains('validacao') && n.contains('usuario')) return 'validacao';
+  return null;
+}
+
+String tiDataBr(String? iso) {
+  final d = DateTime.tryParse(iso ?? '');
+  if (d == null) return '';
+  return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+}
 
 const _etapasBoard = [
   'Triagem',
@@ -62,6 +86,10 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
   bool _loading = true;
   bool _enviando = false;
   bool _reabrindo = false;
+  // Pendência do solicitante (definição da TI / validação) e o que ele digitou.
+  Map<String, dynamic>? _pendencia;
+  final _respostaCtrl = TextEditingController();
+  bool _agindo = false;
 
   @override
   void initState() {
@@ -72,15 +100,27 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
   @override
   void dispose() {
     _comentarioCtrl.dispose();
+    _respostaCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _carregar() async {
     setState(() => _loading = true);
     final workItemId = widget.chamado['azure_work_item_id'] as int;
-    final status = await _api.buscarStatusChamadosAzure([workItemId]);
+    final r = await Future.wait<Object?>([
+      _api.buscarStatusChamadosAzure([workItemId]),
+      _api
+          .listarPendenciasChamadoTI()
+          .catchError((_) => <Map<String, dynamic>>[]),
+    ]);
+    final status = r[0] as Map<String, dynamic>;
+    Map<String, dynamic>? pend;
+    for (final p in r[1] as List<Map<String, dynamic>>) {
+      if (p['azure_work_item_id'] == workItemId) pend = p;
+    }
     if (!mounted) return;
     setState(() {
+      _pendencia = pend;
       _info = status[workItemId.toString()] as Map<String, dynamic>?;
       // Os comentários "extra" (otimistas, adicionados na hora do envio)
       // já vêm de volta dentro de `_info.comentarios` assim que recarrega
@@ -201,6 +241,226 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
     }
   }
 
+  void _aviso(String msg, {bool erro = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg, style: AppTextStyles.corpoBranco),
+      backgroundColor: erro ? AppColors.erro : AppColors.sucesso,
+      behavior: SnackBarBehavior.floating,
+    ));
+  }
+
+  /// Executa a ação no servidor e reflete na tela: o card muda de etapa (cor
+  /// nova), a pendência some e o que foi dito entra na conversa.
+  Future<void> _executarAcao(
+    String acao, {
+    String? texto,
+    DateTime? data,
+    required String comentarioLocal,
+    required String msgOk,
+  }) async {
+    setState(() => _agindo = true);
+    try {
+      final novoEstado = await _api.acaoChamadoTI(
+        workItemId: widget.chamado['azure_work_item_id'] as int,
+        acao: acao,
+        texto: texto,
+        data: data,
+      );
+      if (!mounted) return;
+      setState(() {
+        _agindo = false;
+        _comentariosExtra = [
+          ..._comentariosExtra,
+          {
+            'texto': comentarioLocal,
+            'autor': widget.solicitanteNome,
+            'data': DateTime.now().toIso8601String(),
+            'viaApp': true,
+            'anexos': <Map<String, String>>[],
+          },
+        ];
+        if (novoEstado != null) {
+          _info = {...?_info, 'state': novoEstado, 'boardColumn': novoEstado};
+          _pendencia = null;
+          _respostaCtrl.clear();
+        } else if (data != null) {
+          _pendencia = {
+            ...?_pendencia,
+            'validar_ate':
+                '${data.year.toString().padLeft(4, '0')}-${data.month.toString().padLeft(2, '0')}-${data.day.toString().padLeft(2, '0')}',
+          };
+        }
+      });
+      widget.onMudou?.call();
+      _aviso(msgOk);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _agindo = false);
+      _aviso(e.toString().replaceFirst('Exception: ', ''), erro: true);
+    }
+  }
+
+  Future<String?> _pedirTexto(String titulo, String dica) async {
+    final ctrl = TextEditingController();
+    final r = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(titulo, style: AppTextStyles.tituloPequeno),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          minLines: 3,
+          maxLines: 5,
+          decoration: InputDecoration(hintText: dica),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancelar')),
+          ElevatedButton(
+            onPressed: () {
+              if (ctrl.text.trim().isEmpty) return;
+              Navigator.of(ctx).pop(ctrl.text.trim());
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: _corTi),
+            child: const Text('Enviar', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    // Não dar dispose aqui: o TextField ainda está na animação de saída do diálogo (assert _dependents.isEmpty).
+    // O controller sem listeners é coletado pelo GC.
+    return r;
+  }
+
+  Future<void> _naoValidar() async {
+    final motivo = await _pedirTexto('Por que não validou?', 'Conte o que não funcionou ou o que faltou...');
+    if (motivo == null) return;
+    await _executarAcao('reprovar',
+        texto: motivo,
+        comentarioLocal: 'Chamado NÃO validado. Motivo: $motivo',
+        msgOk: 'Registrado. O chamado voltou para Em Correção.');
+  }
+
+  Future<void> _agendarValidacao() async {
+    final hoje = DateTime.now();
+    final d = await showDatePicker(
+      context: context,
+      initialDate: hoje.add(const Duration(days: 2)),
+      firstDate: DateTime(hoje.year, hoje.month, hoje.day),
+      lastDate: hoje.add(const Duration(days: 90)),
+      helpText: 'Até que dia você valida?',
+    );
+    if (d == null) return;
+    final dd = '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+    await _executarAcao('agendar',
+        data: d,
+        comentarioLocal: 'Validação agendada: o solicitante informou que vai validar até $dd.',
+        msgOk: 'Validação agendada até $dd. Vamos te lembrar todo dia até lá.');
+  }
+
+  /// Painel de ação quando o card depende do solicitante.
+  Widget _painelPendencia(Map<String, dynamic> pend) {
+    final definicao = pend['tipo'] == 'def_usuario';
+    final cor = definicao ? const Color(0xFFD97706) : const Color(0xFF16A34A);
+    final prazo = tiDataBr(pend['validar_ate'] as String?);
+    final pergunta = (pend['pergunta'] as String?)?.trim() ?? '';
+
+    final Widget corpo;
+    if (definicao) {
+      corpo = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (pergunta.isNotEmpty) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10)),
+            child: Text(pergunta, style: AppTextStyles.corpoNormal.copyWith(height: 1.4)),
+          ),
+          const SizedBox(height: 10),
+        ],
+        TextField(
+          controller: _respostaCtrl,
+          minLines: 2,
+          maxLines: 5,
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(hintText: 'Escreva a sua definição...', filled: true, fillColor: Colors.white),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            onPressed: (_agindo || _respostaCtrl.text.trim().isEmpty)
+                ? null
+                : () => _executarAcao('responder',
+                    texto: _respostaCtrl.text.trim(),
+                    comentarioLocal: _respostaCtrl.text.trim(),
+                    msgOk: 'Resposta enviada. O chamado voltou para Em Andamento.'),
+            style: ElevatedButton.styleFrom(backgroundColor: cor, padding: const EdgeInsets.symmetric(vertical: 13)),
+            icon: _agindo
+                ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                : const Icon(Icons.send_rounded, size: 16, color: Colors.white),
+            label: const Text('Enviar resposta', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+          ),
+        ),
+      ]);
+    } else {
+      corpo = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (prazo.isNotEmpty) ...[
+          Text('Você agendou a validação até $prazo.',
+              style: AppTextStyles.corpoMenor.copyWith(fontWeight: FontWeight.w600, color: AppColors.dark)),
+          const SizedBox(height: 10),
+        ],
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          ElevatedButton.icon(
+            onPressed: _agindo
+                ? null
+                : () => _executarAcao('validar',
+                    comentarioLocal: 'Chamado validado pelo solicitante.',
+                    msgOk: 'Chamado validado. Ele voltou para Em Andamento.'),
+            style: ElevatedButton.styleFrom(backgroundColor: cor),
+            icon: const Icon(Icons.check_circle_outline_rounded, size: 17, color: Colors.white),
+            label: const Text('Validar', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+          ),
+          OutlinedButton.icon(
+            onPressed: _agindo ? null : _naoValidar,
+            style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.erro, side: const BorderSide(color: AppColors.erro)),
+            icon: const Icon(Icons.highlight_off_rounded, size: 17),
+            label: const Text('Não validar', style: TextStyle(fontWeight: FontWeight.w600)),
+          ),
+          OutlinedButton.icon(
+            onPressed: _agindo ? null : _agendarValidacao,
+            style: OutlinedButton.styleFrom(
+                foregroundColor: AppColors.dark, side: const BorderSide(color: AppColors.cinzaTexto)),
+            icon: const Icon(Icons.event_rounded, size: 17),
+            label: Text(prazo.isEmpty ? 'Agendar validação' : 'Mudar a data',
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+          ),
+        ]),
+      ]);
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cor.withOpacity(.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cor.withOpacity(.4)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(definicao ? Icons.help_outline_rounded : Icons.fact_check_outlined, size: 18, color: cor),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(definicao ? 'A TI precisa de uma definição sua' : 'Seu chamado está pronto para validar',
+                style: AppTextStyles.corpoMedio.copyWith(fontWeight: FontWeight.w700, color: AppColors.dark)),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        corpo,
+      ]),
+    );
+  }
+
   Widget _blocoSemRetorno() {
     const ambar = Color(0xFFD97706);
     return Container(
@@ -292,7 +552,16 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
     final semRetorno = !removido && tiSemRetorno(info);
     final cor = removido
         ? AppColors.erro
-        : (semRetorno ? const Color(0xFFD97706) : _corEtapa(indice, concluido));
+        : (semRetorno
+            ? const Color(0xFFD97706)
+            : (tiCorPorNomeEtapa(etapaAtual) ?? _corEtapa(indice, concluido)));
+    // Pendência só vale se o card ainda está naquela etapa.
+    final pendAtiva = (!removido &&
+            !concluido &&
+            _pendencia != null &&
+            tiTipoPendenciaDaEtapa(coluna) == _pendencia!['tipo'])
+        ? _pendencia
+        : null;
 
     return Scaffold(
       appBar: AppBar(
@@ -350,6 +619,10 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
                           ),
                         ),
                         const SizedBox(height: 20),
+                        if (pendAtiva != null) ...[
+                          _painelPendencia(pendAtiva),
+                          const SizedBox(height: 20),
+                        ],
                         if (descricao.isNotEmpty) ...[
                           Text('Descrição', style: AppTextStyles.corpoMenor.copyWith(fontWeight: FontWeight.w700, color: AppColors.dark)),
                           const SizedBox(height: 6),
@@ -423,6 +696,10 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
                               texto: textoLimpo,
                               hora: _formatarData(com['data'] as String?),
                               anexos: anexosCom,
+                              imagens: [
+                                for (final i in (com['imagens'] as List? ?? const []))
+                                  if (i is String) i
+                              ],
                             );
                           }),
                       ],
@@ -554,6 +831,7 @@ class _CardComentario extends StatelessWidget {
   final String texto;
   final String hora;
   final List<({String url, String nome})> anexos;
+  final List<String> imagens; // data URIs de imagens coladas no Azure
 
   const _CardComentario({
     required this.mine,
@@ -561,6 +839,7 @@ class _CardComentario extends StatelessWidget {
     required this.texto,
     required this.hora,
     this.anexos = const [],
+    this.imagens = const [],
   });
 
   @override
@@ -587,6 +866,24 @@ class _CardComentario extends StatelessWidget {
             if (texto.isNotEmpty) ...[
               const SizedBox(height: 5),
               Text(texto, style: AppTextStyles.corpoNormal.copyWith(height: 1.35)),
+            ],
+            for (final img in imagens) ...[
+              const SizedBox(height: 6),
+              GestureDetector(
+                onTap: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => Dialog(
+                    insetPadding: const EdgeInsets.all(12),
+                    child: InteractiveViewer(child: Image.memory(_bytesDataUri(img))),
+                  ),
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.memory(_bytesDataUri(img),
+                      fit: BoxFit.fitWidth,
+                      errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                ),
+              ),
             ],
             for (final a in anexos) ...[
               const SizedBox(height: 6),
@@ -621,3 +918,5 @@ class _CardComentario extends StatelessWidget {
     );
   }
 }
+
+Uint8List _bytesDataUri(String uri) => base64Decode(uri.substring(uri.indexOf(',') + 1));

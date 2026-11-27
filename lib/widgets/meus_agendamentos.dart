@@ -149,12 +149,12 @@ class _MeusAgendamentosViewState extends State<MeusAgendamentosView> {
       return (rotulo: 'Aguardando sua assinatura', cor: const Color(0xFFF59E0B));
     }
     switch (a['status']) {
+      // O colaborador não vê se foi marcado como "veio" ou "faltou":
+      // os três estados aparecem do mesmo jeito.
       case 'VEIO':
-        return (rotulo: 'Concluído', cor: AppColors.sucesso);
       case 'ALTERADO':
-        return (rotulo: 'Concluído (substituição)', cor: AppColors.sucesso);
       case 'NAO_VEIO':
-        return (rotulo: 'Faltou', cor: AppColors.erro);
+        return (rotulo: 'Encerrado', cor: AppColors.cinzaTexto);
       case 'CANCELADO':
         return (rotulo: 'Cancelado', cor: AppColors.cinzaTexto);
       default:

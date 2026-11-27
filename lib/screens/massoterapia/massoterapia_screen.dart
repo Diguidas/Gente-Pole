@@ -728,11 +728,6 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                 _buildBotaoAgendar(),
                 const SizedBox(height: 28),
               ],
-
-              // Lista de quem agendou no dia
-              _buildSectionLabel('Quem vai neste dia'),
-              const SizedBox(height: 10),
-              _buildListaAgendados(),
             ],
           ],
         ),
@@ -807,18 +802,13 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
 
   Widget _buildMeuAgendamentoBanner() {
     final a = _meuAgendamento!;
-    final jaFoi = a.status == 'VEIO';
-    final naoVeio = a.status == 'NAO_VEIO';
-
+    // O colaborador não vê se foi marcado como "veio" ou "faltou": o banner
+    // é sempre o mesmo, qualquer que seja o status.
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          colors: jaFoi
-              ? [Colors.green.shade500, Colors.green.shade700]
-              : naoVeio
-              ? [Colors.red.shade400, Colors.red.shade700]
-              : [AppColors.laranja, AppColors.magenta],
+          colors: [AppColors.laranja, AppColors.magenta],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -834,11 +824,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
               borderRadius: BorderRadius.circular(14),
             ),
             child: Icon(
-              jaFoi
-                  ? Icons.check_circle_rounded
-                  : naoVeio
-                  ? Icons.cancel_rounded
-                  : Icons.event_available_rounded,
+              Icons.event_available_rounded,
               color: Colors.white,
               size: 26,
             ),
@@ -849,11 +835,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  jaFoi
-                      ? 'Presença confirmada!'
-                      : naoVeio
-                      ? 'Você não compareceu'
-                      : 'Você está agendado!',
+                  'Você está agendado!',
                   style: GoogleFonts.poppins(
                     color: Colors.white,
                     fontWeight: FontWeight.w700,
@@ -1469,7 +1451,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                       children: [
                         Flexible(
                           child: Text(
-                            a.nomeColaborador,
+                            souEu ? a.nomeColaborador : '',
                             style: GoogleFonts.poppins(
                               fontWeight: FontWeight.w600,
                               fontSize: 14,
@@ -1531,7 +1513,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                       children: [
                         Flexible(
                           child: Text(
-                            a.setor,
+                            souEu ? a.setor : '',
                             style: GoogleFonts.poppins(
                               fontSize: 12,
                               color: Colors.grey.shade500,
@@ -1539,50 +1521,6 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (a.status == 'VEIO') ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.green.shade50,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: Colors.green.shade200),
-                            ),
-                            child: Text(
-                              'atendido',
-                              style: GoogleFonts.poppins(
-                                fontSize: 10,
-                                color: Colors.green.shade700,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                        if (a.status == 'NAO_VEIO') ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 1,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.red.shade50,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: Colors.red.shade200),
-                            ),
-                            child: Text(
-                              'faltou',
-                              style: GoogleFonts.poppins(
-                                fontSize: 10,
-                                color: Colors.red.shade700,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ],

@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import '../../core/app_theme.dart';
 import '../../core/rascunho_notas.dart';
 import '../../services/api_service.dart';
+import '../../widgets/grid_9box.dart';
 import '../../widgets/matriz_9box_equipe_card.dart';
 import '../../widgets/seletor_nota_widget.dart';
+import '../../widgets/gentia_botao.dart';
 import 'avaliacao_template_picker_dialog.dart';
 
 const _dimensoes = {'desempenho': 'Desempenho', 'potencial': 'Potencial'};
@@ -36,6 +38,151 @@ class _AvaliarEquipeScreenState extends State<AvaliarEquipeScreen> {
   int? _cicloSelId;
   Map<String, dynamic>? _ciclo;
   List<Map<String, dynamic>> _avaliacoes = [];
+
+  // ">" de cada pessoa: quem está abaixo dela (só para consulta).
+  final Set<int> _abertos = {};
+  final Map<int, List<Map<String, dynamic>>?> _abaixo = {}; // null = carregando
+  Map<int, Map<String, dynamic>> _concluidasPorColab = {};
+  Map<int, Map<String, int>> _pesosCadeia = {};
+  Map<String, String> _legendasCadeia = {};
+  bool _cadeiaCarregada = false;
+
+  Future<void> _carregarResultadosCadeia() async {
+    if (_cadeiaCarregada) return;
+    _cadeiaCarregada = true;
+    try {
+      final concluidas = await _api.listarAvaliacoesMatrizEquipe(_setoresGestor,
+          responsavelId: _api.colaboradorAtual?.id);
+      final r = await Future.wait([
+        _api.buscarPesosTemplates(concluidas
+            .map((a) => a['template_id'] as int?)
+            .whereType<int>()
+            .toSet()
+            .toList()),
+        _api.listarNineBoxLegendas(),
+        _api.buscarPesosCiclos(concluidas
+            .map((a) => a['ciclo_id'] as int?)
+            .whereType<int>()
+            .toSet()
+            .toList()),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _concluidasPorColab = {
+          for (final a in concluidas)
+            if (a['colaborador_id'] != null)
+              (a['colaborador_id'] as num).toInt(): a
+        };
+        _pesosCadeia = {
+          ...r[0] as Map<int, Map<String, int>>,
+          ...r[2] as Map<int, Map<String, int>>
+        };
+        _legendasCadeia = r[1] as Map<String, String>;
+      });
+    } catch (_) {
+      _cadeiaCarregada = false;
+    }
+  }
+
+  Future<void> _alternarAbaixo(int id) async {
+    if (_abertos.contains(id)) {
+      setState(() => _abertos.remove(id));
+      return;
+    }
+    setState(() => _abertos.add(id));
+    _carregarResultadosCadeia();
+    if (_abaixo.containsKey(id)) return;
+    _abaixo[id] = null;
+    List<Map<String, dynamic>> l = [];
+    try {
+      l = await _api.listarEquipeAbaixoDe(id, _setoresGestor);
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _abaixo[id] = l);
+  }
+
+  Widget _linhaAbaixo(Map<String, dynamic> c) {
+    final av = _concluidasPorColab[(c['id'] as num).toInt()];
+    final d = av == null ? null : resultado9Box(av, 'desempenho', _pesosCadeia);
+    final p = av == null ? null : resultado9Box(av, 'potencial', _pesosCadeia);
+    final temNota = av != null && (d != null || p != null);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(12 + 14.0 * ((c['profundidade'] as int) - 1), 0, 12, 4),
+      child: InkWell(
+        onTap: temNota
+            ? () => showDialog(
+                  context: context,
+                  builder: (_) => DetalheColaboradorAvaliacaoDialog(
+                      avaliacao: av, pesos: _pesosCadeia, legendas: _legendasCadeia),
+                )
+            : null,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(children: [
+            const Icon(Icons.chevron_right_rounded, size: 16, color: AppColors.cinzaTexto),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                  '${c['nome']}${('${c['cargo'] ?? ''}').isEmpty ? '' : ' · ${c['cargo']}'}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.corpoMinimo.copyWith(color: AppColors.dark)),
+            ),
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: (temNota ? AppColors.sucesso : AppColors.cinzaTexto).withOpacity(0.12),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Text(
+                  temNota ? 'D ${d ?? '—'} · P ${p ?? '—'}' : 'Sem avaliação',
+                  style: AppTextStyles.corpoMinimo.copyWith(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: temNota ? AppColors.sucesso : AppColors.cinzaTexto)),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _equipeAbaixo(int id) {
+    final l = _abaixo[id];
+    if (l == null) {
+      return const Padding(
+        padding: EdgeInsets.all(12),
+        child: Center(
+            child: SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.laranja))),
+      );
+    }
+    if (l.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: Text('Ninguém abaixo desta pessoa.', style: AppTextStyles.corpoMinimo),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+                'Equipe abaixo (${l.length}) · só para consulta, quem avalia é o líder direto. Para ver todos na Matriz 9Box, ligue "Toda a equipe" nela.',
+                style: AppTextStyles.corpoMinimo),
+          ),
+        ),
+        for (final c in l) _linhaAbaixo(c),
+      ]),
+    );
+  }
 
   @override
   void initState() {
@@ -638,6 +785,27 @@ class _AvaliarEquipeScreenState extends State<AvaliarEquipeScreen> {
                             maxLines: 2,
                             decoration: const InputDecoration(hintText: 'Comentário (obrigatório)'),
                           ),
+                          const SizedBox(height: 6),
+                          GentIaBotao(
+                            pergunta: p['pergunta'] as String? ?? '',
+                            dimensao: _dimensoes[dimensao] ?? dimensao,
+                            cargo: funcao,
+                            nota: notas[pid],
+                            legendaNota: () {
+                              final n = notas[pid];
+                              final v = n == null
+                                  ? null
+                                  : p['legenda_nota_$n'] as String?;
+                              return (v == null || v.trim().isEmpty)
+                                  ? null
+                                  : v.trim();
+                            }(),
+                            controller: comentarioCtrls[pid]!,
+                            onMudou: () {
+                              rascunho.agendar();
+                              setStateDialog(() {});
+                            },
+                          ),
                         ],
                       ),
                     );
@@ -862,21 +1030,39 @@ class _AvaliarEquipeScreenState extends State<AvaliarEquipeScreen> {
                   title: Text(colab?['nome'] as String? ?? '',
                       style: AppTextStyles.corpoMedio.copyWith(fontWeight: FontWeight.w600)),
                   subtitle: Text(colab?['cargo'] as String? ?? '', style: AppTextStyles.corpoMinimo),
-                  trailing: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: (concluida ? AppColors.sucesso : AppColors.laranja).withOpacity(0.12),
-                      borderRadius: BorderRadius.circular(20),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: (concluida ? AppColors.sucesso : AppColors.laranja).withOpacity(0.12),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(concluida ? 'Concluída' : 'Avaliar',
+                          style: AppTextStyles.corpoMinimo.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: concluida ? AppColors.sucesso : AppColors.laranja)),
                     ),
-                    child: Text(concluida ? 'Concluída' : 'Avaliar',
-                        style: AppTextStyles.corpoMinimo.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: concluida ? AppColors.sucesso : AppColors.laranja)),
-                  ),
+                    if (avaliacao['colaborador_id'] != null)
+                      IconButton(
+                        tooltip: 'Ver quem está abaixo',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () =>
+                            _alternarAbaixo((avaliacao['colaborador_id'] as num).toInt()),
+                        icon: Icon(
+                            _abertos.contains((avaliacao['colaborador_id'] as num?)?.toInt())
+                                ? Icons.expand_more_rounded
+                                : Icons.chevron_right_rounded,
+                            color: AppColors.cinzaTexto),
+                      ),
+                  ]),
                 ),
               ),
             );
-            return _comCabecalhoSetor(avaliacao, card);
+            final cid = (avaliacao['colaborador_id'] as num?)?.toInt();
+            final comArvore = (cid != null && _abertos.contains(cid))
+                ? Column(children: [card, _equipeAbaixo(cid)])
+                : card;
+            return _comCabecalhoSetor(avaliacao, comArvore);
           }),
         ],
       ),

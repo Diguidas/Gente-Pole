@@ -24,6 +24,10 @@ import 'package:gentepole/screens/pesquisa/pesquisa_resposta_screen.dart';
 import 'package:gentepole/screens/ti/chamados_ti_screen.dart';
 import 'package:gentepole/services/api_service.dart';
 import 'package:gentepole/widgets/enquete_card.dart';
+import 'package:gentepole/widgets/banner_destino.dart';
+import 'package:gentepole/screens/contracheque/contracheque_screen.dart';
+import 'package:gentepole/screens/atestado/atestado_colab_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:gentepole/widgets/humor_painel_card.dart';
 import 'package:gentepole/widgets/cardapio_aviso_card.dart';
 import 'package:gentepole/widgets/mencao.dart';
@@ -73,6 +77,11 @@ class _FeedScreenState extends State<FeedScreen> {
 
   // Exame periódico
   Map<String, dynamic>? _exameAgendado;
+  // Aviso de contracheque (prévia / liberado): some em 7 dias ou no 1º toque.
+  Map<String, dynamic>? _avisoContracheque;
+  int _paginaBanner = 0; // banner em exibição (a proporção muda se for imagem do app)
+  // Atestado aprovado / rejeitado (últimos 7 dias): some no 1º toque.
+  List<Map<String, dynamic>> _avisosAtestado = [];
 
   // Banners RH (carrossel do topo)
   List<Map<String, dynamic>> _banners = [];
@@ -113,6 +122,8 @@ class _FeedScreenState extends State<FeedScreen> {
     _carregarFeed();
     _carregarHumor();
     _carregarExame();
+    _carregarAvisoContracheque();
+    _carregarAvisosAtestado();
     _carregarBanners();
     _carregarAniversarios();
     _carregarNovosColaboradoresSemana();
@@ -124,6 +135,7 @@ class _FeedScreenState extends State<FeedScreen> {
     _carregarFeedbacksPresenciaisPendentes();
     _carregarAvisosFeedback();
     _carregarChamadosParaAvaliar();
+    _carregarPendenciasChamadoTi();
     _scrollCtrl.addListener(_onScroll);
     feedTopoSinal.addListener(_voltarAoTopo);
     _assinarStatusPosts();
@@ -219,6 +231,143 @@ class _FeedScreenState extends State<FeedScreen> {
       if (!mounted) return;
       setState(() => _exameAgendado = e);
     } catch (_) {}
+  }
+
+  String _chaveAvisoContracheque(Map<String, dynamic> a) =>
+      'aviso_contracheque_visto_${a['tipo']}_${a['ano']}-${a['mes']}_${_api.colaboradorAtual?.id}';
+
+  Future<void> _carregarAvisosAtestado() async {
+    try {
+      if (!await _api.atestadoAtivo()) {
+        if (mounted) setState(() => _avisosAtestado = []);
+        return;
+      }
+      final todos = await _api.atestadosAvisosHome(colaboradorId: int.tryParse('${_api.colaboradorAtual?.id}') ?? -1);
+      final pendentes = todos;
+      if (!mounted) return;
+      setState(() => _avisosAtestado = pendentes);
+    } catch (_) {}
+  }
+
+  Widget _buildAvisoAtestado(Map<String, dynamic> a) {
+    final aprovado = a['rm_status'] == 1;
+    final cor = aprovado ? AppColors.sucesso : AppColors.erro;
+    final ini = DateTime.tryParse('${a['data_inicio']}');
+    final fim = DateTime.tryParse('${a['data_fim']}');
+    String f(DateTime? d) => d == null ? '' : '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+    final periodo = ini == null ? '' : (fim == null || fim == ini ? f(ini) : '${f(ini)} a ${f(fim)}');
+    final motivo = '${a['motivo_recusa'] ?? ''}'.trim();
+    return GestureDetector(
+      onTap: () async {
+        _api.atestadoAvisoVisto((a['id'] as num).toInt());
+        if (mounted) setState(() => _avisosAtestado = [for (final x in _avisosAtestado) if (x['id'] != a['id']) x]);
+        if (!mounted) return;
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => const AtestadoColabScreen()));
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: cor.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: cor.withOpacity(0.35)),
+        ),
+        child: Row(children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: cor.withOpacity(0.15), borderRadius: BorderRadius.circular(12)),
+            child: Icon(aprovado ? Icons.check_circle_outline_rounded : Icons.cancel_outlined, color: cor),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(aprovado ? 'Seu atestado foi aprovado' : 'Seu atestado foi rejeitado',
+                  style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
+              const SizedBox(height: 2),
+              Text(
+                  aprovado
+                      ? 'Atestado de $periodo aprovado. Toque para ver.'
+                      : 'Atestado de $periodo${motivo.isEmpty ? '' : ': $motivo'}. Toque para ver e reenviar.',
+                  style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
+            ]),
+          ),
+          Icon(Icons.chevron_right, color: cor),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _carregarAvisoContracheque() async {
+    try {
+      final a = await _api.contrachequeAvisoFeed();
+      if (a == null) {
+        if (mounted) setState(() => _avisoContracheque = null);
+        return;
+      }
+      var visto = false;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        visto = prefs.getBool(_chaveAvisoContracheque(a)) ?? false;
+      } catch (_) {}
+      if (!mounted) return;
+      setState(() => _avisoContracheque = visto ? null : a);
+    } catch (_) {}
+  }
+
+  Widget _buildAvisoContracheque(Map<String, dynamic> a) {
+    const meses = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+    final comp = '${meses[(a['mes'] as int) - 1]} de ${a['ano']}';
+    final previa = a['tipo'] == 'previa';
+    final ate = a['ate'] as DateTime?;
+    final validade = ate == null
+        ? ''
+        : ' · vale até ${ate.day.toString().padLeft(2, '0')}/${ate.month.toString().padLeft(2, '0')}';
+    return GestureDetector(
+      onTap: () async {
+        // 1º toque: o card some (fica registrado neste aparelho).
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setBool(_chaveAvisoContracheque(a), true);
+        } catch (_) {}
+        if (mounted) setState(() => _avisoContracheque = null);
+        if (!mounted) return;
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => const ContrachequeScreen()));
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: (previa ? AppColors.laranja : AppColors.sucesso).withOpacity(0.08),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: (previa ? AppColors.laranja : AppColors.sucesso).withOpacity(0.35)),
+        ),
+        child: Row(children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: (previa ? AppColors.laranja : AppColors.sucesso).withOpacity(0.15),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(previa ? Icons.visibility_outlined : Icons.receipt_long_outlined,
+                color: previa ? AppColors.laranja : AppColors.sucesso),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(previa ? 'Prévia do contracheque disponível' : 'Seu contracheque está disponível',
+                  style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
+              const SizedBox(height: 2),
+              Text(
+                  previa
+                      ? 'Prévia de $comp$validade. O oficial é liberado depois. Toque para ver.'
+                      : 'O contracheque de $comp já pode ser consultado. Toque para ver.',
+                  style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
+            ]),
+          ),
+          Icon(Icons.chevron_right, color: previa ? AppColors.laranja : AppColors.sucesso),
+        ]),
+      ),
+    );
   }
 
   Future<void> _carregarBanners() async {
@@ -331,6 +480,18 @@ class _FeedScreenState extends State<FeedScreen> {
     } catch (_) {}
   }
 
+  // Chamados de TI que dependem do colaborador (definição da TI / validação):
+  // o card fica fixo na Home até ele responder — não dá para dispensar.
+  List<Map<String, dynamic>> _pendenciasChamadoTi = [];
+
+  Future<void> _carregarPendenciasChamadoTi() async {
+    try {
+      final p = await _api.listarPendenciasChamadoTI();
+      if (!mounted) return;
+      setState(() => _pendenciasChamadoTi = p);
+    } catch (_) {}
+  }
+
   // Chamados de TI concluídos que o colaborador ainda não avaliou.
   List<Map<String, dynamic>> _chamadosParaAvaliar = [];
 
@@ -396,6 +557,12 @@ class _FeedScreenState extends State<FeedScreen> {
     const labels = ['Péssimo', 'Ruim', 'Ok', 'Bem', 'Ótimo(a)'];
     final label = labels[nivel - 1];
 
+    // Ruim/péssimo: anotação obrigatória que vai só para o RH.
+    if (nivel <= 2) {
+      await _registrarHumorNegativo(nivel, label);
+      return;
+    }
+
     // Passo 1: grava só a carinha, na hora.
     final ok = await _api.registrarHumor(nivel: nivel);
     if (!mounted) return;
@@ -425,7 +592,7 @@ class _FeedScreenState extends State<FeedScreen> {
               Text('Você está: $label', style: AppTextStyles.corpoNormal),
               const SizedBox(height: 4),
               Text(
-                'Quer deixar uma anotação? Ela só aparece depois que o endomkt aprovar.',
+                'Quer deixar uma anotação? Ela só aparece depois que o RH aprovar.',
                 style: AppTextStyles.corpoCinza,
               ),
               const SizedBox(height: 12),
@@ -496,6 +663,121 @@ class _FeedScreenState extends State<FeedScreen> {
       await _api.adicionarAnotacaoHumor(motivo: motivo);
     }
     _carregarFeed(reiniciar: true);
+    await _mostrarBannerHumor(nivel);
+  }
+
+  /// Humor ruim/péssimo (mesmo fluxo do web): a pessoa precisa escrever o
+  /// motivo (mín. 20 caracteres). O texto vai só para o RH — não vai para o
+  /// feed nem para o endomkt — e o humor conta normalmente no termômetro.
+  Future<void> _registrarHumorNegativo(int nivel, String label) async {
+    final ctrl = TextEditingController();
+    final minimo = ApiService.minAnotacaoHumorNegativo;
+    final enviar = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text('Você está: $label', style: AppTextStyles.tituloMedio),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Conte o que está acontecendo. Só o RH lê este texto — ele não '
+                'aparece no feed.',
+                style: AppTextStyles.corpoCinza,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                maxLines: 4,
+                maxLength: 500,
+                autofocus: true,
+                onChanged: (_) => setD(() {}),
+                style: AppTextStyles.corpoNormal,
+                decoration: InputDecoration(
+                  hintText: 'Escreva pelo menos $minimo caracteres',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  contentPadding: const EdgeInsets.all(12),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text('Cancelar', style: AppTextStyles.corpoCinza),
+            ),
+            ElevatedButton(
+              onPressed: ctrl.text.trim().length >= minimo
+                  ? () => Navigator.pop(ctx, true)
+                  : null,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.magenta,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+              child: Text('Registrar', style: AppTextStyles.botaoPrimario),
+            ),
+          ],
+        ),
+      ),
+    );
+    final texto = ctrl.text.trim();
+    ctrl.dispose();
+    if (enviar != true || !mounted) return;
+
+    final ok = await _api.registrarHumorNegativo(nivel: nivel, anotacao: texto);
+    if (!mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Erro ao registrar humor.'),
+        backgroundColor: AppColors.erro,
+      ));
+      return;
+    }
+    setState(() => _humorHoje = {'nivel': nivel});
+    _carregarHumor();
+
+    // Post do feed só com o nível (sem o texto da pessoa).
+    final colab = _api.colaboradorAtual;
+    final nome = colab == null ? 'Alguém' : nomeCurto(colab.nome, colab.apelido);
+    await _api.criarPost(
+      conteudo: '*$nome* está se sentindo ${label.toLowerCase()}',
+      destinatario: 'todos',
+      tipo: 'humor',
+      temTextoLivre: false,
+    );
+    _carregarFeed(reiniciar: true);
+
+    // Pop-up de ajuda cadastrado pelo RH (se houver), como no web.
+    final ajuda = await _api.buscarAjudaHumorParaColab();
+    if (!mounted) return;
+    if (ajuda != null) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: (ajuda['titulo'] ?? '').toString().trim().isEmpty
+              ? null
+              : Text(ajuda['titulo'].toString(),
+                  style: AppTextStyles.tituloMedio),
+          content: Text(ajuda['mensagem'].toString(),
+              style: AppTextStyles.corpoNormal),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Entendi'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted) return;
+    }
     await _mostrarBannerHumor(nivel);
   }
 
@@ -1261,6 +1543,8 @@ class _FeedScreenState extends State<FeedScreen> {
   }) {
     return [
       if (_banners.isNotEmpty) _buildBannerHome(),
+      if (_avisoContracheque != null) _buildAvisoContracheque(_avisoContracheque!),
+      for (final a in _avisosAtestado) _buildAvisoAtestado(a),
       _buildHumorCard(),
       if (_celebracoesRecebidas.isNotEmpty) _buildCelebracoesRecebidasCard(),
       if (_feedbacksNaoVistos > 0)
@@ -1282,6 +1566,7 @@ class _FeedScreenState extends State<FeedScreen> {
           tela: const FeedbackGestorScreen(),
         ),
       if (_feedbacksPresenciaisPendentes.isNotEmpty) _buildFeedbackPresencialPendenteCard(),
+      for (final p in _pendenciasChamadoTi) _buildChamadoTiPendenciaCard(p),
       if (_chamadosParaAvaliar.isNotEmpty) _buildChamadoTiAvaliarCard(),
       if (_pesquisaExperienciaPendente != null)
         _buildPesquisaExperienciaCard(),
@@ -1362,19 +1647,28 @@ class _FeedScreenState extends State<FeedScreen> {
           ),
         ],
       ),
-      // Proporção da imagem cadastrada no RH (1128x191) — evita cortar ou
-      // distorcer o banner independente da largura da tela.
-      child: AspectRatio(
-        aspectRatio: 1128 / 191,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: _banners.length == 1
-              ? Image.network(
-                  _banners.first['url'] as String,
-                  fit: BoxFit.cover,
-                  width: double.infinity,
-                )
-              : _BannerCarrossel(banners: _banners),
+      // Proporção da imagem: 1080x400 quando o RH definiu a imagem do app; senão a do web (1128x191).
+      child: AnimatedSize(
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeInOut,
+        child: AspectRatio(
+          aspectRatio: ratioBannerApp(_banners[_paginaBanner.clamp(0, _banners.length - 1)]),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: _banners.length == 1
+                ? GestureDetector(
+                    onTap: () => abrirDestinoBanner(context, _banners.first),
+                    child: Image.network(
+                      urlBannerApp(_banners.first),
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                    ),
+                  )
+                : _BannerCarrossel(
+                    banners: _banners,
+                    onPagina: (i) => setState(() => _paginaBanner = i),
+                    onTap: (b) => abrirDestinoBanner(context, b)),
+          ),
         ),
       ),
     );
@@ -1555,6 +1849,83 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   // ── Feedback presencial pendente de confirmação ───────────────────────────────
+
+  Widget _buildChamadoTiPendenciaCard(Map<String, dynamic> p) {
+    final definicao = p['tipo'] == 'def_usuario';
+    final cor = definicao ? const Color(0xFFD97706) : const Color(0xFF16A34A);
+    final workItemId = p['azure_work_item_id'] as int;
+    final titulo = (p['titulo'] as String?) ?? 'Chamado #$workItemId';
+    final prazo = DateTime.tryParse((p['validar_ate'] as String?) ?? '');
+    final prazoTxt = prazo == null
+        ? null
+        : '${prazo.day.toString().padLeft(2, '0')}/${prazo.month.toString().padLeft(2, '0')}/${prazo.year}';
+    final subtitulo = definicao
+        ? 'A TI precisa de uma definição sua para continuar: "$titulo". Toque para responder.'
+        : (prazoTxt != null
+            ? 'Você agendou a validação de "$titulo" até $prazoTxt. Toque para validar.'
+            : 'Valide "$titulo": validar, não validar ou agendar uma data.');
+    return GestureDetector(
+      onTap: () async {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => ChamadosTiScreen(workItemIdParaAbrir: workItemId)),
+        );
+        _carregarPendenciasChamadoTi();
+        _carregarChamadosParaAvaliar();
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: cor.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: cor.withOpacity(0.4)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: cor.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                  definicao ? Icons.help_outline_rounded : Icons.fact_check_outlined,
+                  color: cor),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    definicao
+                        ? 'Chamado de TI aguardando sua definição'
+                        : 'Chamado de TI aguardando sua validação',
+                    style: GoogleFonts.poppins(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.dark,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitulo,
+                    style: GoogleFonts.poppins(
+                      fontSize: 12,
+                      color: AppColors.cinzaTexto,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, color: cor),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _buildChamadoTiAvaliarCard() {
     final qtd = _chamadosParaAvaliar.length;
@@ -1819,6 +2190,10 @@ class _FeedScreenState extends State<FeedScreen> {
       prazo = dias == 0
           ? 'Último dia para responder!'
           : 'Responda até $data (faltam $dias ${dias == 1 ? 'dia' : 'dias'})';
+    }
+    if (a['prazo_texto'] != null) {
+      prazo = '${a['prazo_texto']}';
+      urgente = a['urgente'] == true;
     }
     final cor = urgente ? AppColors.erro : AppColors.laranja;
     return GestureDetector(
@@ -4377,7 +4752,9 @@ class _QuemReagiuSheet extends StatelessWidget {
 
 class _BannerCarrossel extends StatefulWidget {
   final List<Map<String, dynamic>> banners;
-  const _BannerCarrossel({required this.banners});
+  final void Function(Map<String, dynamic> banner)? onTap;
+  final void Function(int pagina)? onPagina;
+  const _BannerCarrossel({required this.banners, this.onTap, this.onPagina});
 
   @override
   State<_BannerCarrossel> createState() => _BannerCarrosselState();
@@ -4424,12 +4801,16 @@ class _BannerCarrosselState extends State<_BannerCarrossel> {
           itemCount: widget.banners.length,
           onPageChanged: (i) {
             setState(() => _pagina = i);
+            widget.onPagina?.call(i);
             _iniciarAutoPlay();
           },
-          itemBuilder: (_, i) => Image.network(
-            widget.banners[i]['url'] as String,
-            fit: BoxFit.cover,
-            width: double.infinity,
+          itemBuilder: (_, i) => GestureDetector(
+            onTap: widget.onTap == null ? null : () => widget.onTap!(widget.banners[i]),
+            child: Image.network(
+              urlBannerApp(widget.banners[i]),
+              fit: BoxFit.cover,
+              width: double.infinity,
+            ),
           ),
         ),
         Positioned(

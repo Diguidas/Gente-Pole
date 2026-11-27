@@ -12,6 +12,7 @@ import '../screens/ti/chamados_ti_screen.dart';
 import '../screens/feedback/elogiar_screen.dart';
 import '../screens/feedback/feedback_gestor_colab_screen.dart';
 import '../screens/lojinha/lojinha_home_screen.dart';
+import '../screens/atestado/atestado_colab_screen.dart';
 import '../screens/pesquisa/pesquisa_list_screen.dart';
 import '../screens/gestor/vagas_gestor_screen.dart';
 import '../screens/massoterapia/massoterapia_screen.dart';
@@ -303,6 +304,11 @@ class NotificationService {
       case 'elogiar': // elogio recebido / resposta ao elogio
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const ElogiarScreen()),
+        );
+      case 'atestado': // atestado aprovado / rejeitado pelo RM
+        AppNavigator.goToTab(2); // Serviços
+        AppNavigator.navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const AtestadoColabScreen()),
         );
       case 'lojinha': // lojinha abriu / falta 1 h para fechar
         AppNavigator.navigatorKey.currentState?.push(

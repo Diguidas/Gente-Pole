@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import firebase_messaging
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -7,6 +8,9 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // UIScene: a Apple exige o delegate de notificações definido antes de este
+    // método retornar; sem isso o toque na push abre o app mas não chega ao Dart.
+    FLTFirebaseMessagingPlugin.configureNotificationCenterDelegate()
     let resultado = super.application(application, didFinishLaunchingWithOptions: launchOptions)
     // Registra no APNs já na abertura (não depende de o Dart pedir antes).
     application.registerForRemoteNotifications()
