@@ -16,6 +16,7 @@ import '../widgets/lojinha_fila_card.dart';
 import '../services/lojinha_fila_service.dart';
 import '../widgets/popup_aniversario.dart';
 import '../widgets/popup_comunicado.dart';
+import 'contratos/contratos_pendentes_screen.dart';
 
 class MainLayout extends StatefulWidget {
   const MainLayout({super.key});
@@ -58,6 +59,9 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
     // Depois, os pop-ups de comunicado do endomkt (um por vez, sem sobrepor).
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      // Recém-admitido: contratos pendentes bloqueiam o app até serem assinados.
+      await ContratosPendentes.verificar(context);
+      if (!mounted) return;
       await PopupAniversario.verificar(context);
       if (mounted) await PopupComunicado.verificar(context);
     });
@@ -76,6 +80,7 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _verificarAcesso();
       _registrarAcesso();
+      ContratosPendentes.verificar(context);
     }
   }
 
