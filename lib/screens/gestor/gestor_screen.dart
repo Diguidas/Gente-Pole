@@ -19,7 +19,11 @@ class GestorScreen extends StatefulWidget {
   /// bloqueio granular de [_bloqueadas] (que é pra quem já tem acesso pleno).
   final bool apenasVagas;
 
-  const GestorScreen({super.key, this.apenasVagas = false});
+  /// Telas de Gestão de Equipe liberadas por pessoa (`gestor_liberacoes`). Valem mesmo
+  /// quando [apenasVagas] (quem não lidera ninguém): só essas telas aparecem.
+  final Set<String> telasLiberadas;
+
+  const GestorScreen({super.key, this.apenasVagas = false, this.telasLiberadas = const {}});
 
   @override
   State<GestorScreen> createState() => _GestorScreenState();
@@ -40,7 +44,8 @@ class _GestorScreenState extends State<GestorScreen> {
 
   Future<void> _carregar() async {
     final bloqueadas = await _api.listarFuncionalidadesGestorBloqueadas();
-    final feriasAtiva = await _api.feriasGestorAtiva();
+    // Interruptor geral E líder liberado (lista, "todos" ou nível mínimo), como no painel.
+    final feriasAtiva = await _api.feriasDisponivel();
     final custoAtivo = await _api.custoEquipeDisponivel();
     if (!mounted) return;
     setState(() {
@@ -49,6 +54,14 @@ class _GestorScreenState extends State<GestorScreen> {
       _custoEquipeAtivo = custoAtivo;
       _loading = false;
     });
+  }
+
+  /// A tela aparece? Líder vê tudo que não foi bloqueado; quem só é requisitante vê Vagas;
+  /// quem recebeu liberação por pessoa vê as telas liberadas (a Administração de Setor ainda bloqueia).
+  bool _mostra(String id) {
+    if (_bloqueadas.contains(id)) return false;
+    if (!widget.apenasVagas) return true;
+    return id == 'vagas_gestor' || widget.telasLiberadas.contains(id);
   }
 
   @override
@@ -128,7 +141,7 @@ class _GestorScreenState extends State<GestorScreen> {
                               ),
                               const SizedBox(height: 20),
 
-                              if (!_bloqueadas.contains('vagas_gestor')) ...[
+                              if (_mostra('vagas_gestor')) ...[
                                 _BotaoGestor(
                                   icone: Icons.work_outline_rounded,
                                   titulo: 'Nova Vaga',
@@ -145,9 +158,7 @@ class _GestorScreenState extends State<GestorScreen> {
                                 const SizedBox(height: 16),
                               ],
 
-                              if (!widget.apenasVagas) ...[
-                              if (!_bloqueadas
-                                  .contains('minha_equipe_gestor')) ...[
+                              if (_mostra('minha_equipe_gestor')) ...[
                                 _BotaoGestor(
                                   icone: Icons.group_outlined,
                                   titulo: 'Minha Equipe',
@@ -164,6 +175,7 @@ class _GestorScreenState extends State<GestorScreen> {
                                 const SizedBox(height: 16),
                               ],
 
+                              if (_mostra('performance_gestor')) ...[
                               _BotaoGestor(
                                 icone: Icons.trending_up_rounded,
                                 titulo: 'Performance',
@@ -179,9 +191,9 @@ class _GestorScreenState extends State<GestorScreen> {
                                 ),
                               ),
                               const SizedBox(height: 16),
+                              ],
 
-                              if (!_bloqueadas
-                                  .contains('solicitacoes_gestor')) ...[
+                              if (_mostra('solicitacoes_gestor')) ...[
                                 _BotaoGestor(
                                   icone: Icons.assignment_outlined,
                                   titulo: 'Solicitações',
@@ -198,8 +210,7 @@ class _GestorScreenState extends State<GestorScreen> {
                                 const SizedBox(height: 16),
                               ],
 
-                              if (!_bloqueadas
-                                  .contains('facilites_gestor')) ...[
+                              if (_mostra('facilites_gestor')) ...[
                                 _BotaoGestor(
                                   icone: Icons.apartment_outlined,
                                   titulo: 'Facilites',
@@ -217,7 +228,7 @@ class _GestorScreenState extends State<GestorScreen> {
                                 const SizedBox(height: 16),
                               ],
 
-                              if (_custoEquipeAtivo && !widget.apenasVagas) ...[
+                              if (_custoEquipeAtivo && _mostra('custo_equipe_gestor')) ...[
                                 _BotaoGestor(
                                   icone: Icons.payments_outlined,
                                   titulo: 'Custo da Equipe',
@@ -233,7 +244,7 @@ class _GestorScreenState extends State<GestorScreen> {
                                 const SizedBox(height: 16),
                               ],
 
-                              if (_feriasAtiva && !widget.apenasVagas) ...[
+                              if (_feriasAtiva && _mostra('ferias_gestor')) ...[
                                 _BotaoGestor(
                                   icone: Icons.beach_access_outlined,
                                   titulo: 'Gestão de Férias',
@@ -249,7 +260,7 @@ class _GestorScreenState extends State<GestorScreen> {
                                 const SizedBox(height: 16),
                               ],
 
-                              if (!_bloqueadas.contains('exames_gestor')) ...[
+                              if (_mostra('exames_gestor')) ...[
                                 _BotaoGestor(
                                   icone: Icons.medical_information_outlined,
                                   titulo: 'Exames',
@@ -266,8 +277,7 @@ class _GestorScreenState extends State<GestorScreen> {
                                 const SizedBox(height: 16),
                               ],
 
-                              if (!_bloqueadas
-                                  .contains('candidaturas_gestor')) ...[
+                              if (_mostra('candidaturas_gestor')) ...[
                                 _BotaoGestor(
                                   icone: Icons.how_to_reg_outlined,
                                   titulo: 'Candidaturas',
@@ -282,7 +292,6 @@ class _GestorScreenState extends State<GestorScreen> {
                                     ),
                                   ),
                                 ),
-                              ],
                               ],
                             ],
                           ),

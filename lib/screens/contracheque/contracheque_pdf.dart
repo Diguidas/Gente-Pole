@@ -219,7 +219,7 @@ Future<void> compartilharContrachequePdf({
             ]),
             pw.Divider(height: 0, color: borda, thickness: 0.6),
             pw.Row(children: [
-              if (resumo != null) celulaTotal('Base Cálc. IRRF', formatarValorFolha((resumo['base_irrf'] ?? 0) as num)),
+              if (resumo != null) celulaTotal('Base Cálc. IRRF (bruta)', formatarValorFolha((resumo['base_irrf'] ?? 0) as num)),
               if (resumo != null) celulaTotal('Pensão Alimentícia', formatarValorFolha(pensao)),
               celulaTotal('Total de Descontos', formatarValorFolha(totalDescontos)),
             ]),

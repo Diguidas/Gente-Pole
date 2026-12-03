@@ -61,15 +61,18 @@ class _ContrachequeScreenState extends State<ContrachequeScreen> {
   Future<void> _carregar() async {
     setState(() => _carregando = true);
     try {
-      final previas = await _api.listarFolhaPreviasVigentes();
-      final competencias = await _api.listarCompetenciasContracheque();
+      // Tudo em paralelo: antes eram dezenas de consultas uma depois da outra.
+      final r = await Future.wait([_api.listarFolhaPreviasVigentes(), _api.listarCompetenciasContracheque()]);
+      final previas = r[0] as Map<String, DateTime>;
+      final competencias = r[1] as List<Map<String, dynamic>>;
+      final porCompetencia = await Future.wait([
+        for (final c in competencias)
+          _api.listarPeriodosContracheque(mes: c['mes'] as int, ano: c['ano'] as int),
+      ]);
       final comPeriodos = <({int mes, int ano, List<Map<String, dynamic>> periodos})>[];
-      for (final c in competencias) {
-        final mes = c['mes'] as int;
-        final ano = c['ano'] as int;
-        final periodos = await _api.listarPeriodosContracheque(mes: mes, ano: ano);
-        if (periodos.isNotEmpty) {
-          comPeriodos.add((mes: mes, ano: ano, periodos: periodos));
+      for (var i = 0; i < competencias.length; i++) {
+        if (porCompetencia[i].isNotEmpty) {
+          comPeriodos.add((mes: competencias[i]['mes'] as int, ano: competencias[i]['ano'] as int, periodos: porCompetencia[i]));
         }
       }
       if (!mounted) return;
@@ -569,7 +572,7 @@ class _ContrachequeDetalheScreenState extends State<ContrachequeDetalheScreen> {
     final itens = <(String, double)>[
       ('Base para FGTS', ((resumo['base_fgts'] ?? 0) as num).toDouble()),
       ('FGTS do mês', ((resumo['fgts_mes'] ?? 0) as num).toDouble()),
-      ('Base de cálculo IRRF', ((resumo['base_irrf'] ?? 0) as num).toDouble()),
+      ('Base de cálculo IRRF (bruta)', ((resumo['base_irrf'] ?? 0) as num).toDouble()),
       ('Salário de contribuição INSS', ((resumo['base_inss'] ?? 0) as num).toDouble()),
       if (pensao > 0) ('Pensão alimentícia', pensao),
     ];

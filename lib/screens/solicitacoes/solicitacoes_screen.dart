@@ -8,6 +8,7 @@ import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
 import '../gestor/solicitacoes_gestor_formularios.dart' show DialogUber;
 import 'escolha_cotacao_dialog.dart';
+import 'etapas_solicitacao.dart';
 
 const _corSolicitacoes = Color(0xFF7C3AED);
 
@@ -23,6 +24,10 @@ const Map<String, String> _labelTipoSolicitacao = {
 
 const Map<String, String> _nomesTipoSolicitacao = {
   'adesao_beneficio': 'Adesão de Benefício',
+  'kpi': 'KPI',
+  'beneficio_fixo': 'Adesão de Benefício (Fixo Mensal)',
+  'valor_extra': 'Valor Extra',
+  'apontamento_beneficios': 'Apontamento de Benefícios Mensal',
   'adiantamento_13': 'Adiantamento de 13º',
   'comunicado_interno': 'Comunicado Interno',
   'cracha': 'Crachá',
@@ -50,6 +55,10 @@ String nomeTipoSolicitacao(String tipo) {
 
 const Map<String, IconData> _iconeTipoSolicitacao = {
   'adesao_beneficio': Icons.card_giftcard_outlined,
+  'kpi': Icons.trending_up_rounded,
+  'beneficio_fixo': Icons.volunteer_activism_outlined,
+  'valor_extra': Icons.add_card_outlined,
+  'apontamento_beneficios': Icons.fact_check_outlined,
   'comunicado_interno': Icons.campaign_outlined,
   'incentivo_educacional': Icons.school_outlined,
   'cracha': Icons.badge_outlined,
@@ -96,10 +105,14 @@ class PayloadSolicitacaoView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Chaves com "_" na frente são dados estruturados (ex.: `_itens`), mostrados à parte.
     final entradas = payload.entries
-        .where((e) => e.value != null && e.value.toString().trim().isNotEmpty)
+        .where((e) => !e.key.startsWith('_') && e.value != null && e.value.toString().trim().isNotEmpty)
         .toList();
-    if (entradas.isEmpty) return const SizedBox.shrink();
+    final itens = payload['_itens'] is List
+        ? (payload['_itens'] as List).whereType<Map>().map((m) => m.cast<String, dynamic>()).toList()
+        : <Map<String, dynamic>>[];
+    if (entradas.isEmpty && itens.isEmpty) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -108,7 +121,8 @@ class PayloadSolicitacaoView extends StatelessWidget {
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: entradas
+        children: [
+          ...entradas
             .map((e) => Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: _pareceUrl('${e.value}')
@@ -147,9 +161,61 @@ class PayloadSolicitacaoView extends StatelessWidget {
                             ],
                           ),
                         ),
-                ))
-            .toList(),
+                )),
+          if (itens.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text('Colaboradores (${itens.length})',
+                style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.dark)),
+            const SizedBox(height: 6),
+            for (final i in itens) _ItemColaboradorSolicitacao(item: i),
+          ],
+        ],
       ),
+    );
+  }
+}
+
+/// Um colaborador de um pedido de valor (KPI, benefício, valor extra, apontamento): nome, CPF,
+/// matrícula, setor, centro de custo, tipo, valor e conta razão (+ detalhes do apontamento).
+class _ItemColaboradorSolicitacao extends StatelessWidget {
+  final Map<String, dynamic> item;
+  const _ItemColaboradorSolicitacao({required this.item});
+
+  static const _principais = ['Nome', 'CPF', 'Matrícula', 'Setor', 'Centro de custo', 'Tipo', 'Valor', 'Conta razão'];
+
+  String _fmt(dynamic v) =>
+      v is num ? 'R\$ ${v.toStringAsFixed(2).replaceAll('.', ',')}' : '${v ?? ''}';
+
+  @override
+  Widget build(BuildContext context) {
+    final extras = item.keys.where((k) => !_principais.contains(k)).toList();
+    Widget linha(String k) => Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: RichText(
+            text: TextSpan(children: [
+              TextSpan(
+                  text: '$k: ',
+                  style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.cinzaTexto)),
+              TextSpan(text: _fmt(item[k]), style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.dark)),
+            ]),
+          ),
+        );
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('${item['Nome'] ?? ''}',
+            style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.dark)),
+        for (final k in _principais.skip(1))
+          if ('${item[k] ?? ''}'.isNotEmpty) linha(k),
+        for (final k in extras) linha(k),
+      ]),
     );
   }
 }
@@ -319,6 +385,7 @@ class _SolicitacoesScreenState extends State<SolicitacoesScreen> {
       setState(() => _loading = false);
       return;
     }
+    await EtapasSolicitacao.instance.carregar(() => _api.listarSolicitacaoEtapas());
     final minhas = await _api.listarSolicitacoes(abertoPorId: col.id);
     final notas = await _api
         .listarNotasSolicitacoes(minhas.map((s) => s['id'] as int).toList());
@@ -623,7 +690,7 @@ class _SolicitacoesScreenState extends State<SolicitacoesScreen> {
                 ],
               ),
             ),
-            _statusChip(status),
+            _statusChip(status, s),
             const SizedBox(width: 4),
             const Icon(Icons.chevron_right,
                 size: 18, color: AppColors.cinzaTexto),
@@ -744,27 +811,43 @@ class _SolicitacoesScreenState extends State<SolicitacoesScreen> {
     _carregar();
   }
 
-  Widget _statusChip(String status) => _statusChipSolicitacao(status);
+  Widget _statusChip(String status, [Map<String, dynamic>? s]) =>
+      _statusChipSolicitacao(status, s);
 }
 
-Widget _statusChipSolicitacao(String status) {
-  final (cor, label) = switch (status) {
+/// Nome do passo (inclusive os criados no painel) + tag da validação do solicitante.
+Widget _statusChipSolicitacao(String status, [Map<String, dynamic>? s]) {
+  final etapa = EtapasSolicitacao.instance.buscar(status, s?['tipo'] as String?);
+  var (cor, label) = switch (status) {
     'pendente_gestor' => (const Color(0xFFD97706), 'Aguardando gestor'),
     'recusado_gestor' => (const Color(0xFFDC2626), 'Recusada pelo gestor'),
     'aguardando_escolha' => (const Color(0xFF7C3AED), 'Escolha o frete'),
     'em_andamento' => (const Color(0xFF2563EB), 'Em andamento'),
     'concluido' => (const Color(0xFF16A34A), 'Concluído'),
     'cancelado' => (const Color(0xFFDC2626), 'Cancelado'),
-    _ => (const Color(0xFFD97706), 'Pendente'),
+    'pendente' => (const Color(0xFFD97706), 'Pendente'),
+    _ => (const Color(0xFFD97706), status),
   };
-  return Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-    decoration: BoxDecoration(
-        color: cor.withOpacity(0.1), borderRadius: BorderRadius.circular(20)),
-    child: Text(label,
-        style: GoogleFonts.poppins(
-            fontSize: 11, fontWeight: FontWeight.w700, color: cor)),
-  );
+  if (etapa != null &&
+      status != 'pendente_gestor' &&
+      status != 'recusado_gestor' &&
+      status != 'aguardando_escolha') {
+    label = etapa['rotulo'] as String? ?? label;
+    cor = EtapasSolicitacao.cor(etapa['cor'] as String?);
+  }
+  Widget chip(String t, Color c) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+            color: c.withOpacity(0.1), borderRadius: BorderRadius.circular(20)),
+        child: Text(t,
+            style: GoogleFonts.poppins(
+                fontSize: 11, fontWeight: FontWeight.w700, color: c)),
+      );
+  final tag = EtapasSolicitacao.tagValidacao(s?['validacao'] as String?);
+  return Wrap(spacing: 6, runSpacing: 4, children: [
+    chip(label, cor),
+    if (tag != null) chip(tag.$1, tag.$2),
+  ]);
 }
 
 // ─── Detalhe de uma solicitação: dados enviados + comentários ───────────────
@@ -866,7 +949,7 @@ class _DialogDetalheSolicitacaoState extends State<_DialogDetalheSolicitacao> {
                         style: GoogleFonts.poppins(
                             fontSize: 12, color: AppColors.cinzaTexto)),
                   ),
-                  _statusChipSolicitacao(status),
+                  _statusChipSolicitacao(status, s),
                 ]),
                 if (s['motivo_recusa_gestor'] != null) ...[
                   const SizedBox(height: 8),

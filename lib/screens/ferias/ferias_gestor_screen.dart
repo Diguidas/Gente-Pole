@@ -417,39 +417,40 @@ class _FeriasGestorScreenState extends State<FeriasGestorScreen> {
                 ),
                 IconButton(onPressed: () => Navigator.pop(ctx), icon: const Icon(Icons.close, size: 20)),
               ]),
-              if (periodo != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6, bottom: 4),
-                  child: Text(
-                      'Período aquisitivo atual: ${_fmt(_d(periodo['inicio']))} a ${_fmt(_d(periodo['fim']))}'
-                      '${i?['direitoApartir'] == null ? '' : ' · direito a partir de ${_fmt(_d(i?['direitoApartir']))}'}'
-                      '${i?['limite'] == null ? '' : ' · começar até ${_fmt(_d(i?['limite']))}'}',
-                      style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.dark)),
-                ),
-              if (_linhaPrazo(c).isNotEmpty)
-                Text(_linhaPrazo(c), style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.dark)),
-              if (i?['ultimaTirada'] is Map)
-                Text('Última vez: ${_fmt(_d((i!['ultimaTirada'] as Map)['inicio']))} a ${_fmt(_d((i['ultimaTirada'] as Map)['fim']))}',
-                    style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.cinzaTexto)),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: ElevatedButton.icon(
-                  onPressed: _podeProgramar(c)
-                      ? () {
-                          Navigator.pop(ctx);
-                          _programar(c);
-                        }
-                      : null,
-                  icon: const Icon(Icons.event_available_rounded, size: 17),
-                  label: Text('Programar férias', style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600)),
-                  style: ElevatedButton.styleFrom(backgroundColor: _cor, foregroundColor: Colors.white),
-                ),
-              ),
-              const SizedBox(height: 8),
+              // Só o cabeçalho (nome + fechar) fica fixo; o resto rola junto (senão estoura em tela baixa).
               Flexible(
                 child: SingleChildScrollView(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    if (periodo != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6, bottom: 4),
+                        child: Text(
+                            'Período aquisitivo atual: ${_fmt(_d(periodo['inicio']))} a ${_fmt(_d(periodo['fim']))}'
+                            '${i?['direitoApartir'] == null ? '' : ' · direito a partir de ${_fmt(_d(i?['direitoApartir']))}'}'
+                            '${i?['limite'] == null ? '' : ' · começar até ${_fmt(_d(i?['limite']))}'}',
+                            style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.dark)),
+                      ),
+                    if (_linhaPrazo(c).isNotEmpty)
+                      Text(_linhaPrazo(c), style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.dark)),
+                    if (i?['ultimaTirada'] is Map)
+                      Text('Última vez: ${_fmt(_d((i!['ultimaTirada'] as Map)['inicio']))} a ${_fmt(_d((i['ultimaTirada'] as Map)['fim']))}',
+                          style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.cinzaTexto)),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: ElevatedButton.icon(
+                        onPressed: _podeProgramar(c)
+                            ? () {
+                                Navigator.pop(ctx);
+                                _programar(c);
+                              }
+                            : null,
+                        icon: const Icon(Icons.event_available_rounded, size: 17),
+                        label: Text('Programar férias', style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                        style: ElevatedButton.styleFrom(backgroundColor: _cor, foregroundColor: Colors.white),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     Text('Agendadas (ainda não gozadas)', style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
                     if (agendadasRm.isEmpty && pedidas.isEmpty)
@@ -540,7 +541,8 @@ class _FeriasGestorScreenState extends State<FeriasGestorScreen> {
           ),
         );
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    // Tudo numa lista só: com o topo fixo, teclado aberto (busca) ou tela baixa estouravam o Column.
+    return ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.only(bottom: 24), children: [
       Text('Veja quando cada pessoa da equipe pode tirar férias e programe. O pedido vai para o DP.',
           style: GoogleFonts.poppins(fontSize: 12.5, color: AppColors.cinzaTexto)),
       const SizedBox(height: 14),
@@ -566,24 +568,20 @@ class _FeriasGestorScreenState extends State<FeriasGestorScreen> {
         ),
       ]),
       const SizedBox(height: 10),
-      Expanded(
-        child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.only(bottom: 24), children: [
-          if (minhas.isNotEmpty) ...[
-            Text('Suas solicitações', style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            for (final s in minhas.take(12)) _linhaSolicitacao(s),
-            const SizedBox(height: 14),
-          ],
-          Text('Equipe (${lista.length})', style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 6),
-          if (lista.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Center(child: Text('Ninguém com esses filtros.', style: GoogleFonts.poppins(color: AppColors.cinzaTexto))),
-            ),
-          for (final c in lista) ...[_cartao(c), const SizedBox(height: 8)],
-        ]),
-      ),
+      if (minhas.isNotEmpty) ...[
+        Text('Suas solicitações', style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        for (final s in minhas.take(12)) _linhaSolicitacao(s),
+        const SizedBox(height: 14),
+      ],
+      Text('Equipe (${lista.length})', style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 6),
+      if (lista.isEmpty)
+        Padding(
+          padding: const EdgeInsets.all(24),
+          child: Center(child: Text('Ninguém com esses filtros.', style: GoogleFonts.poppins(color: AppColors.cinzaTexto))),
+        ),
+      for (final c in lista) ...[_cartao(c), const SizedBox(height: 8)],
     ]);
   }
 
@@ -633,6 +631,7 @@ class _FeriasGestorScreenState extends State<FeriasGestorScreen> {
       'pode_tirar' => (AppColors.laranja, 'Já pode tirar'),
       'em_aquisicao' => ((dias != null && dias <= 120) ? AppColors.laranja : AppColors.cinzaTexto, dias != null && dias <= 120 ? 'Direito em $dias dias' : 'Em aquisição'),
       'programada' => (_cor, 'Programada no RM'),
+      'quitado' => (AppColors.sucesso, 'Férias já tiradas'),
       _ => (AppColors.cinzaTexto, 'Sem período no RM'),
     };
   }
@@ -655,6 +654,8 @@ class _FeriasGestorScreenState extends State<FeriasGestorScreen> {
         return 'O prazo para começar passou em ${_fmt(limite)}. Fale com o DP.';
       case 'programada':
         return 'Férias de ${_fmt(_d(programada?['inicio']))} a ${_fmt(_d(programada?['fim']))}';
+      case 'quitado':
+        return 'Férias deste período já tiradas · próximo período ainda não aberto no RM';
       default:
         return '';
     }
@@ -662,7 +663,7 @@ class _FeriasGestorScreenState extends State<FeriasGestorScreen> {
 
   bool _podeProgramar(ColaboradorModel c) {
     final i = _info(c);
-    return _ehEmpresa5(c) && i?['periodo'] != null && '${i?['situacao']}' != 'vencido';
+    return _ehEmpresa5(c) && i?['periodo'] != null && '${i?['situacao']}' != 'vencido' && '${i?['situacao']}' != 'quitado';
   }
 
   /// Card compacto: só o essencial. O resto aparece ao tocar (_abrirDetalhe).

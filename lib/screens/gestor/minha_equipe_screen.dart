@@ -1,6 +1,7 @@
 import 'package:gentepole/core/nome_foto.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/app_theme.dart';
 import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
@@ -20,6 +21,82 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
   String _busca = '';
   List<Map<String, dynamic>> _hierarquiaSetores = [];
   List<String> _setoresAcesso = [];
+  // Situação no RM (Ativo, Férias, Afastado...) por colaborador, e o filtro escolhido.
+  Map<int, String> _situacoes = {};
+  String? _filtroSituacao; // null = todas
+
+  /// Verde = ativo; vermelho = demitido/rescisão; laranja = afastamentos e demais.
+  Color _corSituacao(String desc) {
+    final d = desc.toLowerCase();
+    if (d.contains('ativ')) return const Color(0xFF16A34A);
+    if (d.contains('demit') || d.contains('rescis')) return const Color(0xFFDC2626);
+    return const Color(0xFFD97706);
+  }
+
+  Widget _tagSituacao(String desc) {
+    final cor = _corSituacao(desc);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: cor.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(desc,
+          style: GoogleFonts.poppins(
+              fontSize: 10.5, fontWeight: FontWeight.w600, color: cor)),
+    );
+  }
+
+  /// Busca a situação de cada pessoa da equipe (falha = só não mostra).
+  Future<void> _carregarSituacoes(List<ColaboradorModel> equipe) async {
+    try {
+      final ids = [for (final c in equipe) c.id];
+      final mapa = <int, String>{};
+      for (var i = 0; i < ids.length; i += 200) {
+        final fatia = ids.sublist(i, i + 200 > ids.length ? ids.length : i + 200);
+        final res = await Supabase.instance.client
+            .from('colaboradores')
+            .select('id, situacao_descricao')
+            .inFilter('id', fatia);
+        for (final r in res as List) {
+          final s = '${r['situacao_descricao'] ?? ''}'.trim();
+          if (s.isNotEmpty) mapa[(r['id'] as num).toInt()] = s;
+        }
+      }
+      _situacoes = mapa;
+    } catch (_) {
+      _situacoes = {};
+    }
+  }
+
+  /// Chips de situação com contagem (Todas, Ativo, Férias...).
+  Widget _filtroSituacaoChips(List<ColaboradorModel> equipe) {
+    final contagem = <String, int>{};
+    for (final c in equipe) {
+      final s = _situacoes[c.id];
+      if (s != null) contagem[s] = (contagem[s] ?? 0) + 1;
+    }
+    if (contagem.isEmpty) return const SizedBox.shrink();
+    final nomes = contagem.keys.toList()..sort();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Wrap(spacing: 8, runSpacing: 6, children: [
+        ChoiceChip(
+          label: Text('Todas (${equipe.length})',
+              style: GoogleFonts.poppins(fontSize: 12)),
+          selected: _filtroSituacao == null,
+          onSelected: (_) => setState(() => _filtroSituacao = null),
+        ),
+        for (final s in nomes)
+          ChoiceChip(
+            label: Text('$s (${contagem[s]})',
+                style: GoogleFonts.poppins(fontSize: 12)),
+            selected: _filtroSituacao == s,
+            onSelected: (v) => setState(() => _filtroSituacao = v ? s : null),
+          ),
+      ]),
+    );
+  }
 
   @override
   void initState() {
@@ -44,6 +121,7 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
       if (setores.isEmpty) throw 'Nenhum setor associado a este gestor.';
       _setoresAcesso = setores;
       final equipe = await _api.buscarMinhaEquipeVisao();
+      await _carregarSituacoes(equipe);
       try {
         _hierarquiaSetores = await _api.listarHierarquiaDosSetores(setores);
       } catch (_) {/* sem lideranças: só a lista de colaboradores */}
@@ -68,6 +146,9 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
         final matricula = c.matricula.toLowerCase();
         return nome.contains(q) || cargo.contains(q) || matricula.contains(q);
       }).toList();
+    }
+    if (_filtroSituacao != null) {
+      lista = lista.where((c) => _situacoes[c.id] == _filtroSituacao).toList();
     }
     final ordenada = [...lista];
     ordenada.sort((a, b) {
@@ -259,6 +340,7 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
                                       horizontal: 16, vertical: 12),
                                 ),
                               ),
+                              _filtroSituacaoChips(equipeCompleta),
                               const SizedBox(height: 16),
                               Text(
                                 '${equipe.length} colaborador${equipe.length == 1 ? '' : 'es'}',
@@ -431,7 +513,8 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
       behavior: HitTestBehavior.opaque,
       onTap: () => showDialog(
         context: context,
-        builder: (_) => _DadosColaboradorDialog(colaborador: c),
+        builder: (_) => _DadosColaboradorDialog(
+            colaborador: c, situacao: _situacoes[c.id]),
       ),
       child: Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -495,6 +578,11 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
                       color: dias == 0 ? AppColors.laranja : AppColors.magenta,
                     ),
                   ),
+                if (_situacoes[c.id] != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: _tagSituacao(_situacoes[c.id]!),
+                  ),
               ],
             ),
           ),
@@ -533,7 +621,8 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
 
 class _DadosColaboradorDialog extends StatefulWidget {
   final ColaboradorModel colaborador;
-  const _DadosColaboradorDialog({required this.colaborador});
+  final String? situacao;
+  const _DadosColaboradorDialog({required this.colaborador, this.situacao});
 
   @override
   State<_DadosColaboradorDialog> createState() =>
@@ -674,6 +763,7 @@ class _DadosColaboradorDialogState extends State<_DadosColaboradorDialog> {
                     children: [
                       _item('Matrícula', c.matricula),
                       _item('Setor', c.setor),
+                      _item('Situação', widget.situacao),
                       _item(
                           'Data de admissão',
                           admissao == null

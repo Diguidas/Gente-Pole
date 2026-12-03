@@ -45,6 +45,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
   bool _ehGestor = false;
   bool _liderAutorizado = false;
   bool _ehRequisitanteVaga = false;
+  Set<String> _telasGestorLiberadas = {};
   bool _ehIntegracao = false;
   bool _polecoinAtivo = true;
   bool _contrachequeAtivo = true;
@@ -91,6 +92,10 @@ class _ServicosScreenState extends State<ServicosScreen> {
     try {
       bloqueadas = await _api.listarFuncionalidadesGestorBloqueadas();
     } catch (_) {}
+    Set<String> telasLiberadas = {};
+    try {
+      telasLiberadas = await _api.telasGestorLiberadas();
+    } catch (_) {}
     if (mounted) {
       setState(() {
         _ehGestor = resultados[0];
@@ -101,6 +106,9 @@ class _ServicosScreenState extends State<ServicosScreen> {
         _nutricaoDisponivel = resultados[5];
         _contrachequeAtivo = resultados[6];
         _atestadoAtivo = resultados[8];
+        // Telas liberadas por pessoa (Performance > Liberação de gestor): abrem Gestão de Equipe
+        // mesmo para quem não lidera ninguém.
+        _telasGestorLiberadas = telasLiberadas.where((t) => !bloqueadas.contains(t)).toSet();
         // Requisitante puro com Vagas bloqueada não tem nada pra ver em
         // Gestão de Equipe (no web a área inteira some).
         _ehRequisitanteVaga =
@@ -216,7 +224,9 @@ class _ServicosScreenState extends State<ServicosScreen> {
                           // regra do painel web: requisitante nunca ganha as
                           // demais telas de gestor).
                           if (!_loadingPerfis &&
-                              ((_ehGestor && _liderAutorizado) || _ehRequisitanteVaga)) ...[
+                              ((_ehGestor && _liderAutorizado) ||
+                                  _ehRequisitanteVaga ||
+                                  _telasGestorLiberadas.isNotEmpty)) ...[
                             _sectionLabel(
                               'Gestão de Equipe',
                               AppColors.laranja,
@@ -235,6 +245,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                                 MaterialPageRoute(
                                   builder: (_) => GestorScreen(
                                     apenasVagas: !(_ehGestor && _liderAutorizado),
+                                    telasLiberadas: _telasGestorLiberadas,
                                   ),
                                 ),
                               ),
@@ -567,8 +578,8 @@ class _ServicosScreenState extends State<ServicosScreen> {
                           _gap(28),
 
                           if (!_loadingPerfis && _contrachequeAtivo) ...[
-                            // ── Financeiro ───────────────────────────────
-                            _sectionLabel('Financeiro', const Color(0xFF0F766E)),
+                            // ── Departamento Pessoal ───────────────────────────────
+                            _sectionLabel('Departamento Pessoal', const Color(0xFF0F766E)),
                             _gap(10),
 
                             _botaoServico(

@@ -27,6 +27,7 @@ int? mesesDeEmpresa(ColaboradorModel c) {
 
 /// Dropdown de colaborador da equipe do gestor, reaproveitado nos formulários
 /// abaixo que precisam "escolher o colaborador".
+/// Escolha de colaborador da equipe com busca por nome ou matrícula (digite para filtrar).
 class _DropdownColaboradorEquipe extends StatelessWidget {
   final List<ColaboradorModel> equipe;
   final ColaboradorModel? selecionado;
@@ -34,19 +35,62 @@ class _DropdownColaboradorEquipe extends StatelessWidget {
   const _DropdownColaboradorEquipe(
       {required this.equipe, required this.selecionado, required this.onChanged});
 
+  static String _rot(ColaboradorModel c) => '${c.nome} (${c.matricula})';
+
   @override
   Widget build(BuildContext context) {
-    return DropdownButtonFormField<ColaboradorModel>(
-      value: selecionado,
-      isExpanded: true,
-      decoration: decoracaoCampo(),
-      items: equipe
-          .map((c) => DropdownMenuItem(
-              value: c,
-              child: Text('${c.nome} (${c.matricula})',
-                  overflow: TextOverflow.ellipsis)))
-          .toList(),
-      onChanged: onChanged,
+    return LayoutBuilder(
+      builder: (context, box) => Autocomplete<ColaboradorModel>(
+        initialValue: TextEditingValue(text: selecionado == null ? '' : _rot(selecionado!)),
+        displayStringForOption: _rot,
+        optionsBuilder: (v) {
+          final q = v.text.trim().toLowerCase();
+          if (q.isEmpty || (selecionado != null && v.text == _rot(selecionado!))) return equipe;
+          final partes = q.split(RegExp(r'\s+'));
+          return equipe.where((c) {
+            final t = _rot(c).toLowerCase();
+            return partes.every(t.contains);
+          });
+        },
+        onSelected: onChanged,
+        fieldViewBuilder: (context, ctrl, foco, _) => TextField(
+          controller: ctrl,
+          focusNode: foco,
+          decoration: decoracaoCampo(hint: 'Digite o nome ou a matrícula').copyWith(
+            prefixIcon: const Icon(Icons.search, size: 18),
+            suffixIcon: selecionado == null
+                ? null
+                : IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: () {
+                      ctrl.clear();
+                      onChanged(null);
+                    },
+                  ),
+          ),
+          onChanged: (t) {
+            if (selecionado != null && t != _rot(selecionado!)) onChanged(null);
+          },
+        ),
+        optionsViewBuilder: (context, onSel, opcoes) => Align(
+          alignment: Alignment.topLeft,
+          child: Material(
+            elevation: 4,
+            borderRadius: BorderRadius.circular(10),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: 240, maxWidth: box.maxWidth),
+              child: ListView(
+                padding: EdgeInsets.zero,
+                shrinkWrap: true,
+                children: [
+                  for (final c in opcoes)
+                    ListTile(dense: true, title: Text(_rot(c), overflow: TextOverflow.ellipsis), onTap: () => onSel(c)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -62,129 +106,6 @@ Widget _botaoAnexo(String? nome, String vazio, IconData icone, VoidCallback onTa
       side: const BorderSide(color: Color(0xFFE2E8F0)),
     ),
   );
-}
-
-// ─── Adesão de Benefício (exclusiva de líder) ──────────────────────────────
-
-const _tiposBeneficio = {
-  'alimentacao': 'Alimentação',
-  'combustivel': 'Combustível',
-  'ajuda_custo': 'Ajuda de Custo',
-};
-
-class DialogAdesaoBeneficio extends StatefulWidget {
-  final ColaboradorModel gestor;
-  final List<ColaboradorModel> equipe;
-  final ApiService api;
-  const DialogAdesaoBeneficio(
-      {super.key, required this.gestor, required this.equipe, required this.api});
-
-  @override
-  State<DialogAdesaoBeneficio> createState() => _DialogAdesaoBeneficioState();
-}
-
-class _DialogAdesaoBeneficioState extends State<DialogAdesaoBeneficio> {
-  ColaboradorModel? _colabAlvo;
-  String? _tipo;
-  final _valorCtrl = TextEditingController();
-  final _justificativaCtrl = TextEditingController();
-  bool _enviando = false;
-  String? _erro;
-
-  @override
-  void dispose() {
-    _valorCtrl.dispose();
-    _justificativaCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _enviar() async {
-    if (_colabAlvo == null ||
-        _tipo == null ||
-        _valorCtrl.text.trim().isEmpty ||
-        _justificativaCtrl.text.trim().isEmpty) {
-      setState(() => _erro = 'Preencha todos os campos.');
-      return;
-    }
-    setState(() {
-      _enviando = true;
-      _erro = null;
-    });
-    try {
-      await widget.api.criarSolicitacao(
-        tipo: 'adesao_beneficio',
-        payload: {
-          'Colaborador': _colabAlvo!.nome,
-          'Matrícula': _colabAlvo!.matricula,
-          'Cargo': _colabAlvo!.cargo,
-          if (formatarDataAdmissao(_colabAlvo!.dataAdmissao) != null)
-            'Data de admissão': formatarDataAdmissao(_colabAlvo!.dataAdmissao),
-          'Tipo de benefício': _tiposBeneficio[_tipo],
-          'Valor': _valorCtrl.text.trim(),
-          'Justificativa': _justificativaCtrl.text.trim(),
-        },
-        abertoPorId: widget.gestor.id,
-        abertoPorNome: widget.gestor.nome,
-        abertoPorPapel: 'gestor',
-        setor: widget.gestor.setor,
-      );
-      if (!mounted) return;
-      Navigator.pop(context, true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _enviando = false;
-        _erro = 'Erro ao enviar: $e';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SolicitacaoDialogShell(
-      titulo: 'Adesão de Benefício',
-      cor: _corGestor,
-      erro: _erro,
-      enviando: _enviando,
-      onEnviar: _enviar,
-      campos: [
-        CampoRotulado(
-          label: 'Colaborador',
-          child: _DropdownColaboradorEquipe(
-              equipe: widget.equipe,
-              selecionado: _colabAlvo,
-              onChanged: (c) => setState(() => _colabAlvo = c)),
-        ),
-        CampoRotulado(
-          label: 'Tipo de benefício',
-          child: DropdownButtonFormField<String>(
-            value: _tipo,
-            isExpanded: true,
-            decoration: decoracaoCampo(),
-            items: _tiposBeneficio.entries
-                .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
-                .toList(),
-            onChanged: (v) => setState(() => _tipo = v),
-          ),
-        ),
-        CampoRotulado(
-          label: 'Valor',
-          child: TextField(
-            controller: _valorCtrl,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: decoracaoCampo(hint: 'Ex: 250.00'),
-          ),
-        ),
-        CampoRotulado(
-          label: 'Justificativa',
-          child: TextField(
-              controller: _justificativaCtrl,
-              maxLines: 3,
-              decoration: decoracaoCampo()),
-        ),
-      ],
-    );
-  }
 }
 
 // ─── Móveis Administrativos ─────────────────────────────────────────────────
@@ -313,196 +234,6 @@ class _DialogMoveisAdministrativosState
   }
 }
 
-// ─── Swile ──────────────────────────────────────────────────────────────────
-
-/// Aviso de prazo de envio/crédito exibido na abertura da solicitação —
-/// o gestor precisa saber disso antes de mandar, já que solicitação feita
-/// depois do dia 20 só vira crédito no mês seguinte ao esperado.
-class _RegrasPrazoSwile extends StatelessWidget {
-  const _RegrasPrazoSwile();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFFF1F2),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: const Color(0xFFFECDD3)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [
-            const Icon(Icons.push_pin_outlined,
-                size: 14, color: Color(0xFFE11D48)),
-            const SizedBox(width: 6),
-            Text('Regras de Prazos de Envio',
-                style: GoogleFonts.poppins(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.dark)),
-          ]),
-          const SizedBox(height: 8),
-          _itemRegra('Combustível'),
-          const SizedBox(height: 6),
-          _itemRegra('Alimentação'),
-        ],
-      ),
-    );
-  }
-
-  Widget _itemRegra(String beneficio) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 5, right: 8),
-          child: Container(
-              width: 4,
-              height: 4,
-              decoration: const BoxDecoration(
-                  color: AppColors.dark, shape: BoxShape.circle)),
-        ),
-        Expanded(
-          child: RichText(
-            text: TextSpan(
-              style: GoogleFonts.poppins(
-                  fontSize: 12, color: AppColors.dark, height: 1.4),
-              children: [
-                TextSpan(
-                    text: '$beneficio\n',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                const TextSpan(text: 'Envio até o dia '),
-                const TextSpan(
-                    text: '20 de cada mês',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-                const TextSpan(text: ' → Crédito disponível em '),
-                const TextSpan(
-                    text: '01 do mês seguinte',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class DialogSwile extends StatefulWidget {
-  final ColaboradorModel gestor;
-  final List<ColaboradorModel> equipe;
-  final ApiService api;
-  const DialogSwile(
-      {super.key, required this.gestor, required this.equipe, required this.api});
-
-  @override
-  State<DialogSwile> createState() => _DialogSwileState();
-}
-
-class _DialogSwileState extends State<DialogSwile> {
-  final Set<ColaboradorModel> _selecionados = {};
-  // Carteira do benefício: escolha obrigatória, vale para toda a solicitação.
-  String? _carteira;
-  bool _enviando = false;
-  String? _erro;
-
-  Future<void> _enviar() async {
-    if (_carteira == null) {
-      setState(() => _erro = 'Selecione a carteira (Combustível ou Livre).');
-      return;
-    }
-    if (_selecionados.isEmpty) {
-      setState(() => _erro = 'Selecione ao menos um colaborador.');
-      return;
-    }
-    setState(() {
-      _enviando = true;
-      _erro = null;
-    });
-    try {
-      await widget.api.criarSolicitacao(
-        tipo: 'swile',
-        payload: {
-          'Carteira': _carteira,
-          'Colaboradores':
-              _selecionados.map((c) => '${c.nome} (${c.matricula})').join(', '),
-        },
-        abertoPorId: widget.gestor.id,
-        abertoPorNome: widget.gestor.nome,
-        abertoPorPapel: 'gestor',
-        setor: widget.gestor.setor,
-      );
-      if (!mounted) return;
-      Navigator.pop(context, true);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _enviando = false;
-        _erro = 'Erro ao enviar: $e';
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SolicitacaoDialogShell(
-      titulo: 'Solicitar Swile',
-      cor: _corGestor,
-      erro: _erro,
-      enviando: _enviando,
-      onEnviar: _enviar,
-      campos: [
-        const _RegrasPrazoSwile(),
-        CampoRotulado(
-          label: 'Carteira',
-          child: DropdownButtonFormField<String>(
-            value: _carteira,
-            isExpanded: true,
-            decoration: decoracaoCampo(hint: 'Selecione a carteira'),
-            items: const ['Combustível', 'Livre']
-                .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                .toList(),
-            onChanged: (v) => setState(() => _carteira = v),
-          ),
-        ),
-        CampoRotulado(
-          label: 'Matrículas dos colaboradores',
-          child: Container(
-            constraints: const BoxConstraints(maxHeight: 260),
-            decoration: BoxDecoration(
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                borderRadius: BorderRadius.circular(10)),
-            child: widget.equipe.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Text('Nenhum colaborador na sua equipe.',
-                        style: GoogleFonts.poppins(
-                            fontSize: 12, color: AppColors.cinzaTexto)),
-                  )
-                : ListView(
-                    shrinkWrap: true,
-                    children: widget.equipe
-                        .map((c) => CheckboxListTile(
-                              dense: true,
-                              value: _selecionados.contains(c),
-                              title: Text('${c.nome} (${c.matricula})',
-                                  style: GoogleFonts.poppins(fontSize: 13)),
-                              onChanged: (v) => setState(() => v == true
-                                  ? _selecionados.add(c)
-                                  : _selecionados.remove(c)),
-                            ))
-                        .toList(),
-                  ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 // ─── Uber ───────────────────────────────────────────────────────────────────
 
 const _trajetosUber = [
@@ -549,7 +280,7 @@ enum _TipoPonta { unidade, aeroporto, endereco }
 
 class _DialogUberState extends State<DialogUber> {
   DateTime _data = DateTime.now();
-  final _diasAtivosCtrl = TextEditingController();
+  DateTime _dataFim = DateTime.now();
   ColaboradorModel? _passageiro;
   final _emailUberCtrl = TextEditingController();
   String? _trajeto;
@@ -583,7 +314,7 @@ class _DialogUberState extends State<DialogUber> {
           a = int.tryParse(partes[2]);
       if (d != null && m != null && a != null) _data = DateTime(a, m, d);
     }
-    _diasAtivosCtrl.text = '1';
+    _dataFim = _data;
     final mat = t('Matrícula');
     for (final c in widget.equipe) {
       if (c.matricula == mat) _passageiro = c;
@@ -613,7 +344,6 @@ class _DialogUberState extends State<DialogUber> {
 
   @override
   void dispose() {
-    _diasAtivosCtrl.dispose();
     _emailUberCtrl.dispose();
     _enderecoPartidaCtrl.dispose();
     _enderecoDestinoCtrl.dispose();
@@ -681,7 +411,8 @@ class _DialogUberState extends State<DialogUber> {
     try {
       final dataStr =
           '${_data.day.toString().padLeft(2, '0')}/${_data.month.toString().padLeft(2, '0')}/${_data.year}';
-      final dias = int.tryParse(_diasAtivosCtrl.text.trim());
+      final fimStr =
+          '${_dataFim.day.toString().padLeft(2, '0')}/${_dataFim.month.toString().padLeft(2, '0')}/${_dataFim.year}';
       String descreverPonta(_TipoPonta tipo, String ponta, String? unidade,
           TextEditingController enderecoCtrl) {
         return switch (tipo) {
@@ -694,8 +425,8 @@ class _DialogUberState extends State<DialogUber> {
       await widget.api.criarSolicitacao(
         tipo: 'uber',
         payload: {
-          'Data da corrida': dataStr,
-          'Dias ativos para solicitar': _diasAtivosCtrl.text.trim(),
+          'Data inicial': dataStr,
+          'Data final': fimStr,
           'Passageiro': '${_passageiro!.nome} (${_passageiro!.matricula})',
           'E-mail Uber do passageiro': _emailUberCtrl.text.trim(),
           'Trajeto': _trajeto,
@@ -714,11 +445,7 @@ class _DialogUberState extends State<DialogUber> {
         abertoPorPapel: 'gestor',
         setor: widget.gestor.setor,
         colunasExtras: {
-          if (dias != null && dias > 0)
-            'prazo_fim': _data
-                .add(Duration(days: dias))
-                .toIso8601String()
-                .substring(0, 10),
+          'prazo_fim': _dataFim.toIso8601String().substring(0, 10),
         },
       );
       if (!mounted) return;
@@ -880,7 +607,7 @@ class _DialogUberState extends State<DialogUber> {
           Row(children: [
             Expanded(
               child: CampoRotulado(
-                label: 'Data da corrida',
+                label: 'Data inicial',
                 child: OutlinedButton(
                   onPressed: () async {
                     final d = await showDatePicker(
@@ -888,7 +615,12 @@ class _DialogUberState extends State<DialogUber> {
                         initialDate: _data,
                         firstDate: DateTime(2020),
                         lastDate: DateTime(2100));
-                    if (d != null) setState(() => _data = d);
+                    if (d != null) {
+                      setState(() {
+                        _data = d;
+                        if (_dataFim.isBefore(d)) _dataFim = d;
+                      });
+                    }
                   },
                   child: Text(
                       '${_data.day.toString().padLeft(2, '0')}/${_data.month.toString().padLeft(2, '0')}/${_data.year}'),
@@ -898,11 +630,19 @@ class _DialogUberState extends State<DialogUber> {
             const SizedBox(width: 8),
             Expanded(
               child: CampoRotulado(
-                label: 'Dias ativos p/ solicitar',
-                child: TextField(
-                    controller: _diasAtivosCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: decoracaoCampo(hint: 'Ex: 5')),
+                label: 'Data final',
+                child: OutlinedButton(
+                  onPressed: () async {
+                    final d = await showDatePicker(
+                        context: context,
+                        initialDate: _dataFim,
+                        firstDate: _data,
+                        lastDate: DateTime(2100));
+                    if (d != null) setState(() => _dataFim = d);
+                  },
+                  child: Text(
+                      '${_dataFim.day.toString().padLeft(2, '0')}/${_dataFim.month.toString().padLeft(2, '0')}/${_dataFim.year}'),
+                ),
               ),
             ),
           ]),

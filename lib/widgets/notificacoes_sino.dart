@@ -272,20 +272,23 @@ class _NotificacoesSheetState extends State<_NotificacoesSheet> {
     }
     // 3) Fecha o sheet.
     if (!mounted) return;
-    Navigator.pop(context);
+    // Guarda o Navigator ANTES de fechar o sheet: depois do pop o context do
+    // sheet já morreu e o push com ele não abria a tela.
+    final nav = Navigator.of(context);
+    nav.pop();
     // 4) Navega para o destino da categoria.
     switch (item.tipo) {
       case 'pesquisa':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const PesquisaListScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const PesquisaListScreen()));
         break;
       case 'avaliacao_auto':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const AvaliacaoScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const AvaliacaoScreen()));
         break;
       case 'avaliacao_gestor':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const AvaliarEquipeScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const AvaliarEquipeScreen()));
         break;
       case 'avaliacao_colega':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const AvaliarColegasScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const AvaliarColegasScreen()));
         break;
       case 'mensagem':
       case 'mencao':
@@ -295,41 +298,37 @@ class _NotificacoesSheetState extends State<_NotificacoesSheet> {
         AppNavigator.goToTab(1); // aba Parabéns
         break;
       case 'elogio':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const ElogiarScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const ElogiarScreen()));
         break;
       case 'solicitacao':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const SolicitacoesScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const SolicitacoesScreen()));
         break;
       case 'candidatura_gestor':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const CandidaturasGestorScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const CandidaturasGestorScreen()));
         break;
       case 'candidatura_colab':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const EuCrioOportunidadesScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const EuCrioOportunidadesScreen()));
         break;
       case 'cadastro':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const AtualizacaoCadastralScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const AtualizacaoCadastralScreen()));
         break;
       case 'feedback':
       case 'feedback_solicitacao':
         final ehGestor = await _api.verificarSeEhGestor();
         if (!mounted) return;
-        Navigator.push(
-          context,
-          MaterialPageRoute(
+        nav.push(MaterialPageRoute(
             builder: (_) => ehGestor ? const FeedbackGestorScreen() : const FeedbackGestorColabScreen(),
           ),
         );
         break;
       case 'chamado_ti':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const ChamadosTiScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const ChamadosTiScreen()));
         break;
       case 'experiencia':
-        Navigator.push(context, MaterialPageRoute(builder: (_) => const ServicosScreen()));
+        nav.push(MaterialPageRoute(builder: (_) => const ServicosScreen()));
         break;
       case 'experiencia_equipe':
-        Navigator.push(
-          context,
-          MaterialPageRoute(
+        nav.push(MaterialPageRoute(
               builder: (_) => const AvaliarPeriodoExperienciaGestorScreen()),
         );
         break;

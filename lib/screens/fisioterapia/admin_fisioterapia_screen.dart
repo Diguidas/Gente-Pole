@@ -157,6 +157,7 @@ class _AdminFisioterapiaScreenState extends State<AdminFisioterapiaScreen> {
       backgroundColor: AppColors.fundo,
       appBar: AppBar(
         backgroundColor: AppColors.branco,
+        foregroundColor: AppColors.dark,
         elevation: 0,
         centerTitle: false,
         title: Row(children: [
@@ -635,6 +636,7 @@ class _ExerciciosCasoScreenState extends State<_ExerciciosCasoScreen> {
       backgroundColor: AppColors.fundo,
       appBar: AppBar(
         backgroundColor: AppColors.branco,
+        foregroundColor: AppColors.dark,
         elevation: 0,
         title: Text('Exercícios — ${widget.caso.nomeColaborador ?? ''}',
             style: const TextStyle(fontSize: 15, color: AppColors.dark)),

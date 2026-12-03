@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -29,10 +30,23 @@ class _AdminMassoterapiaScreenState extends State<AdminMassoterapiaScreen> {
   List<Map<String, dynamic>> _agendamentos = [];
   bool _loading = true;
 
+  Timer? _relogio;
+
   @override
   void initState() {
     super.initState();
     initializeDateFormatting('pt_BR').then((_) => _carregar());
+    // Redesenha a cada 20s para liberar "Veio / Não veio" assim que o horário
+    // chega (o cálculo é feito no build; sem isso o card ficava travado).
+    _relogio = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _relogio?.cancel();
+    super.dispose();
   }
 
   String get _dataFormatada =>
@@ -325,6 +339,7 @@ class _AdminMassoterapiaScreenState extends State<AdminMassoterapiaScreen> {
       backgroundColor: AppColors.fundo,
       appBar: AppBar(
         backgroundColor: AppColors.branco,
+        foregroundColor: AppColors.dark,
         elevation: 0,
         centerTitle: false,
         title: Row(children: [

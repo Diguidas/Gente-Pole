@@ -288,13 +288,12 @@ class _FacilitesGestorScreenState extends State<FacilitesGestorScreen> {
                             padding: const EdgeInsets.all(20),
                             children: [
                               Text(
-                                  'Solicite Uber, Móveis Administrativos, Rota diária e alteração de layout de sala.',
+                                  'Solicite Móveis Administrativos, Rota diária e alteração de layout de sala.',
                                   style: GoogleFonts.poppins(
                                       fontSize: 12.5,
                                       color: AppColors.cinzaTexto)),
                               const SizedBox(height: 16),
                               Wrap(spacing: 14, runSpacing: 14, children: [
-                                _botaoNovo('uber', Icons.local_taxi_outlined),
                                 _botaoNovo('moveis_administrativos',
                                     Icons.chair_outlined),
                                 _botaoNovo('rota', Icons.two_wheeler_outlined),

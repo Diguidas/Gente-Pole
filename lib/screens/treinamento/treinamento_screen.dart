@@ -186,6 +186,11 @@ class TdSolicitarAcessoScreen extends StatefulWidget {
 class _TdSolicitarAcessoScreenState extends State<TdSolicitarAcessoScreen> {
   final _api = ApiService();
   final _interesseCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _telefoneCtrl = TextEditingController();
+  String _cpf = '';
+  String _emailOriginal = '';
+  String _telefoneOriginal = '';
   bool _carregando = true;
   bool _enviando = false;
   String? _erro;
@@ -202,6 +207,8 @@ class _TdSolicitarAcessoScreenState extends State<TdSolicitarAcessoScreen> {
   @override
   void dispose() {
     _interesseCtrl.dispose();
+    _emailCtrl.dispose();
+    _telefoneCtrl.dispose();
     super.dispose();
   }
 
@@ -216,7 +223,15 @@ class _TdSolicitarAcessoScreenState extends State<TdSolicitarAcessoScreen> {
         return;
       }
       final r = await Future.wait([_api.tdUnidadeDe(colab), _api.tdMinhasSolicitacoes(colab.id)]);
+      final contato = await _api.tdMeuContato();
       if (!mounted) return;
+      if (_emailCtrl.text.isEmpty && _telefoneCtrl.text.isEmpty) {
+        _emailCtrl.text = contato.email;
+        _telefoneCtrl.text = _fmtTelefone(contato.telefone);
+      }
+      _cpf = contato.cpf;
+      _emailOriginal = contato.email;
+      _telefoneOriginal = contato.telefone;
       setState(() {
         _colab = colab;
         _unidade = r[0] as String;
@@ -248,9 +263,26 @@ class _TdSolicitarAcessoScreenState extends State<TdSolicitarAcessoScreen> {
       _aviso('Conte um pouco do que você quer desenvolver.', erro: true);
       return;
     }
+    final email = _emailCtrl.text.trim();
+    final tel = _emailTelSoDigitos(_telefoneCtrl.text);
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      _aviso('Informe um e-mail válido.', erro: true);
+      return;
+    }
+    if (tel.length < 10 || tel.length > 11) {
+      _aviso('Informe o telefone com DDD.', erro: true);
+      return;
+    }
     setState(() => _enviando = true);
     try {
-      await _api.tdSolicitarAcesso(colab: _colab!, unidade: _unidade, interesse: texto);
+      // Se a pessoa corrigiu e-mail/telefone, guarda no cadastro dela também.
+      if (email != _emailOriginal || tel != _telefoneOriginal) {
+        await _api.atualizarMeuContato(email: email, telefone: tel);
+        _emailOriginal = email;
+        _telefoneOriginal = tel;
+      }
+      await _api.tdSolicitarAcesso(
+          colab: _colab!, unidade: _unidade, interesse: texto, cpf: _cpf, email: email, telefone: tel);
       _interesseCtrl.clear();
       _aviso('Solicitação enviada! Acompanhe o andamento por aqui.');
       await _carregar();
@@ -268,6 +300,20 @@ class _TdSolicitarAcessoScreenState extends State<TdSolicitarAcessoScreen> {
     } catch (_) {
       _aviso('Não foi possível cancelar.', erro: true);
     }
+  }
+
+  String _emailTelSoDigitos(String s) => s.replaceAll(RegExp(r'\D'), '');
+
+  String _fmtTelefone(String s) {
+    final d = _emailTelSoDigitos(s);
+    if (d.length == 11) return '(${d.substring(0, 2)}) ${d.substring(2, 7)}-${d.substring(7)}';
+    if (d.length == 10) return '(${d.substring(0, 2)}) ${d.substring(2, 6)}-${d.substring(6)}';
+    return s;
+  }
+
+  String _fmtCpf(String s) {
+    final d = _emailTelSoDigitos(s);
+    return d.length == 11 ? '${d.substring(0, 3)}.${d.substring(3, 6)}.${d.substring(6, 9)}-${d.substring(9)}' : s;
   }
 
   String _fmt(dynamic v) {
@@ -363,7 +409,30 @@ class _TdSolicitarAcessoScreenState extends State<TdSolicitarAcessoScreen> {
                             _campo('Matrícula', _colab!.matricula),
                             _campo('Setor', _colab!.setor ?? ''),
                             _campo('Unidade', _unidade),
+                            _campo('CPF', _fmtCpf(_cpf)),
                             const SizedBox(height: 6),
+                            const Text('Contato para criar seu acesso. Pode corrigir: o cadastro também é atualizado.',
+                                style: TextStyle(fontSize: 12, color: AppColors.cinzaTexto)),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _emailCtrl,
+                              keyboardType: TextInputType.emailAddress,
+                              decoration: InputDecoration(
+                                labelText: 'E-mail *',
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _telefoneCtrl,
+                              keyboardType: TextInputType.phone,
+                              decoration: InputDecoration(
+                                labelText: 'Telefone com DDD *',
+                                hintText: '(98) 91234-5678',
+                                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
                             TextField(
                               controller: _interesseCtrl,
                               maxLines: 4,

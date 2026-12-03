@@ -292,6 +292,13 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
   String _modo = 'a_pe';
   bool _salvando = false;
   String? _erro;
+  // 'Vou receber': desligado, outra pessoa recebe a visita e os dois são avisados na chegada.
+  bool _euRecebo = true;
+  int? _recebedorId;
+  String? _recebedorNome;
+  final _recebedorBusca = TextEditingController();
+  List<Map<String, dynamic>> _sugestoes = [];
+  int _buscaSeq = 0;
   // Nova visita: varios visitantes de uma vez; cada um vira uma linha em
   // visitantes_agendados (a Portaria confere por CPF).
   final List<({String nome, String cpf})> _visitantes = [];
@@ -334,6 +341,9 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
       _placa.text = e['placa'] ?? '';
       _modelo.text = e['modelo_veiculo'] ?? '';
       _data = DateTime.tryParse(e['data_visita'] ?? '');
+      _recebedorId = (e['recebedor_colaborador_id'] as num?)?.toInt();
+      _recebedorNome = e['recebedor_nome'] as String?;
+      _euRecebo = _recebedorId == null;
       _modo = (e['modo_chegada'] as String?) == 'outro' ? 'a_pe' : (e['modo_chegada'] ?? 'a_pe');
       final h = (e['horario'] ?? '').toString().split(':');
       if (h.length >= 2) _hora = TimeOfDay(hour: int.tryParse(h[0]) ?? 0, minute: int.tryParse(h[1]) ?? 0);
@@ -342,7 +352,7 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
 
   @override
   void dispose() {
-    for (final c in [_nome, _cpf, _empresa, _motivo, _placa, _modelo]) {
+    for (final c in [_nome, _cpf, _empresa, _motivo, _placa, _modelo, _recebedorBusca]) {
       c.dispose();
     }
     super.dispose();
@@ -364,6 +374,26 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
     if (r != null) setState(() => _hora = r);
   }
 
+  Future<void> _buscarRecebedor(String q) async {
+    final seq = ++_buscaSeq;
+    final t = q.trim().replaceAll(RegExp(r'[,()%]'), ' ');
+    if (t.length < 2) {
+      setState(() => _sugestoes = []);
+      return;
+    }
+    try {
+      final r = await _db
+          .from('colaboradores')
+          .select('id, nome, setor, cargo')
+          .eq('demitido', false)
+          .ilike('nome', '%' + t + '%')
+          .order('nome')
+          .limit(8);
+      if (!mounted || seq != _buscaSeq) return;
+      setState(() => _sugestoes = (r as List).cast<Map<String, dynamic>>());
+    } catch (_) {}
+  }
+
   Future<void> _salvar() async {
     final novo = widget.existente == null;
     if (novo) {
@@ -379,6 +409,9 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
       if (!cpfValido(_cpf.text)) return setState(() => _erro = 'CPF inválido.');
     }
     if (_data == null) return setState(() => _erro = 'Informe a data da visita.');
+    if (!_euRecebo && _recebedorId == null) {
+      return setState(() => _erro = 'Escolha quem vai receber a visita.');
+    }
     final veiculo = _modo != 'a_pe';
     if (veiculo && _placa.text.trim().isEmpty) return setState(() => _erro = 'Informe a placa.');
     setState(() {
@@ -393,6 +426,8 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
           ? null
           : '${_hora!.hour.toString().padLeft(2, '0')}:${_hora!.minute.toString().padLeft(2, '0')}',
       'modo_chegada': _modo,
+      'recebedor_colaborador_id': _euRecebo ? null : _recebedorId,
+      'recebedor_nome': _euRecebo ? null : _recebedorNome,
       'placa': veiculo ? _placa.text.trim().toUpperCase() : null,
       'modelo_veiculo': veiculo ? _modelo.text.trim() : null,
     };
@@ -478,6 +513,49 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
               TextField(controller: _empresa, decoration: _dec('Empresa do visitante')),
               const SizedBox(height: 12),
               TextField(controller: _motivo, decoration: _dec('Motivo da visita')),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Vou receber', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                subtitle: Text(
+                    _euRecebo
+                        ? 'Você será avisado quando o visitante chegar.'
+                        : 'Desmarcado: diga quem vai receber. Vocês dois serão avisados na chegada.',
+                    style: const TextStyle(fontSize: 12)),
+                value: _euRecebo,
+                activeColor: AppColors.laranja,
+                onChanged: (v) => setState(() => _euRecebo = v),
+              ),
+              if (!_euRecebo) ...[
+                if (_recebedorId != null)
+                  InputChip(
+                    avatar: const Icon(Icons.person, size: 16, color: AppColors.laranja),
+                    label: Text(_recebedorNome ?? 'Responsável'),
+                    onDeleted: () => setState(() {
+                      _recebedorId = null;
+                      _recebedorNome = null;
+                      _recebedorBusca.clear();
+                    }),
+                  )
+                else ...[
+                  TextField(
+                    controller: _recebedorBusca,
+                    onChanged: _buscarRecebedor,
+                    decoration: _dec('Quem vai receber? (digite o nome)'),
+                  ),
+                  for (final c in _sugestoes)
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text('${c['nome']}'),
+                      subtitle: Text('${c['cargo'] ?? ''} · ${c['setor'] ?? ''}', style: const TextStyle(fontSize: 11)),
+                      onTap: () => setState(() {
+                        _recebedorId = (c['id'] as num).toInt();
+                        _recebedorNome = '${c['nome']}';
+                        _sugestoes = [];
+                      }),
+                    ),
+                ],
+              ],
               const SizedBox(height: 12),
               Row(children: [
                 Expanded(

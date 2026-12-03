@@ -22,6 +22,7 @@ import 'package:gentepole/screens/avaliacao/avaliar_colegas_screen.dart';
 import 'package:gentepole/screens/pesquisa/pesquisa_list_screen.dart';
 import 'package:gentepole/screens/pesquisa/pesquisa_resposta_screen.dart';
 import 'package:gentepole/screens/ti/chamados_ti_screen.dart';
+import 'package:gentepole/screens/solicitacoes/etapas_solicitacao.dart' show rotulosTiposSolicitacao;
 import 'package:gentepole/services/api_service.dart';
 import 'package:gentepole/widgets/enquete_card.dart';
 import 'package:gentepole/widgets/banner_destino.dart';
@@ -136,6 +137,8 @@ class _FeedScreenState extends State<FeedScreen> {
     _carregarAvisosFeedback();
     _carregarChamadosParaAvaliar();
     _carregarPendenciasChamadoTi();
+    _carregarSolicitacoesParaValidar();
+    _carregarVisitasChegaram();
     _scrollCtrl.addListener(_onScroll);
     feedTopoSinal.addListener(_voltarAoTopo);
     _assinarStatusPosts();
@@ -480,6 +483,56 @@ class _FeedScreenState extends State<FeedScreen> {
     } catch (_) {}
   }
 
+  // Visitas que já fizeram check-in no HUG e estão esperando o colaborador.
+  List<Map<String, dynamic>> _visitasChegaram = [];
+
+  Future<void> _carregarVisitasChegaram() async {
+    try {
+      final v = await _api.listarVisitasChegaram();
+      if (!mounted) return;
+      setState(() => _visitasChegaram = v);
+    } catch (_) {}
+  }
+
+  Widget _buildVisitaChegouCard(Map<String, dynamic> v) {
+    const cor = Color(0xFF059669);
+    final nome = (v['nome'] ?? 'Seu visitante').toString();
+    final empresa = (v['empresa'] ?? '').toString().trim();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: cor.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: cor.withOpacity(0.3)),
+      ),
+      child: Row(children: [
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: cor.withOpacity(0.15),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: const Icon(Icons.waving_hand_outlined, color: cor),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('$nome chegou e está te esperando',
+                style: GoogleFonts.poppins(
+                    fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
+            const SizedBox(height: 2),
+            Text(
+                empresa.isEmpty
+                    ? 'Sua visita está na recepção.'
+                    : 'Sua visita ($empresa) está na recepção.',
+                style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
+          ]),
+        ),
+      ]),
+    );
+  }
+
   // Chamados de TI que dependem do colaborador (definição da TI / validação):
   // o card fica fixo na Home até ele responder — não dá para dispensar.
   List<Map<String, dynamic>> _pendenciasChamadoTi = [];
@@ -490,6 +543,142 @@ class _FeedScreenState extends State<FeedScreen> {
       if (!mounted) return;
       setState(() => _pendenciasChamadoTi = p);
     } catch (_) {}
+  }
+
+  // Solicitações que entraram num passo "com validação": o card fica no feed até o
+  // colaborador validar ou não validar (e o push lembra todo dia útil).
+  List<Map<String, dynamic>> _solicitacoesParaValidar = [];
+
+  Future<void> _carregarSolicitacoesParaValidar() async {
+    try {
+      final l = await _api.listarSolicitacoesParaValidar();
+      if (!mounted) return;
+      setState(() => _solicitacoesParaValidar = l);
+    } catch (_) {}
+  }
+
+  Future<void> _validarSolicitacao(Map<String, dynamic> s, bool valida) async {
+    String? motivo;
+    if (!valida) {
+      final ctrl = TextEditingController();
+      motivo = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text('Por que não validou?',
+              style: AppTextStyles.tituloPequeno.copyWith(fontWeight: FontWeight.w600)),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 5,
+            decoration: const InputDecoration(
+                hintText: 'Conte o que não está certo', border: OutlineInputBorder()),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text('Voltar', style: AppTextStyles.corpoCinza),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (ctrl.text.trim().isEmpty) return;
+                Navigator.pop(ctx, ctrl.text.trim());
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: AppColors.laranja),
+              child: Text('Enviar', style: AppTextStyles.botaoPrimario),
+            ),
+          ],
+        ),
+      );
+      ctrl.dispose();
+      if (motivo == null) return;
+    }
+    try {
+      await _api.validarSolicitacao(s['id'] as int, valida: valida, motivo: motivo);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(valida ? 'Obrigado! Solicitação validada.' : 'Registrado: não validada.'),
+        behavior: SnackBarBehavior.floating,
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Não foi possível enviar: $e'),
+        backgroundColor: Colors.red,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+    _carregarSolicitacoesParaValidar();
+  }
+
+  Widget _buildSolicitacaoValidarCard(Map<String, dynamic> s) {
+    const cor = Color(0xFF7C3AED);
+    final tipo = rotulosTiposSolicitacao[s['tipo']] ?? '${s['tipo']}';
+    final codigo = s['codigo'] ?? s['id'];
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: cor.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: cor.withOpacity(0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: cor.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.fact_check_outlined, color: cor),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Solicitação aguardando a sua validação',
+                        style: GoogleFonts.poppins(
+                            fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
+                    const SizedBox(height: 2),
+                    Text('$tipo (nº $codigo): confira e diga se está tudo certo.',
+                        style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _validarSolicitacao(s, false),
+                  style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                  child: Text('Não validar',
+                      style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton(
+                  onPressed: () => _validarSolicitacao(s, true),
+                  style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+                  child: Text('Validar',
+                      style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   // Chamados de TI concluídos que o colaborador ainda não avaliou.
@@ -924,6 +1113,7 @@ class _FeedScreenState extends State<FeedScreen> {
             post: p,
             meuId: meuId,
             onExcluir: () => _confirmarExclusao(p),
+            onEditar: () => _editarPost(p),
             enquete: p.enqueteId == null ? null : _enquetesComunicado[p.enqueteId],
           ),
         ),
@@ -978,6 +1168,36 @@ class _FeedScreenState extends State<FeedScreen> {
         _scrollCtrl.position.maxScrollExtent - 200) {
       _carregarProximaPagina();
     }
+  }
+
+  /// Edita o texto de um post próprio que ainda está aguardando aprovação.
+  Future<void> _editarPost(FeedPostModel post) async {
+    // Mesmo composer de "No que você está pensando?", já preenchido: texto,
+    // fotos, "Para:" e menções.
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          left: 12,
+          right: 12,
+          top: 12,
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 12,
+        ),
+        child: SingleChildScrollView(
+          child: _InlineComposer(
+            api: _api,
+            existente: post,
+            onCancelar: () => Navigator.pop(ctx),
+            onPublicado: () {
+              Navigator.pop(ctx);
+              _carregarFeed(reiniciar: true);
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _confirmarExclusao(FeedPostModel post) async {
@@ -1318,7 +1538,20 @@ class _FeedScreenState extends State<FeedScreen> {
                             ),
                           ),
                         ),
-                        if (p.isRejeitado)
+                        if (p.isPendente && !p.isHumor)
+                          GestureDetector(
+                            onTap: () => _editarPost(p),
+                            child: const Padding(
+                              padding: EdgeInsets.only(left: 8),
+                              child: Icon(
+                                Icons.edit_outlined,
+                                size: 18,
+                                color: Color(0xFFB45309),
+                              ),
+                            ),
+                          ),
+                        // Pendente também pode ser excluído (e rejeitado, como antes).
+                        if (p.isRejeitado || (p.isPendente && !p.isHumor))
                           GestureDetector(
                             onTap: () => _confirmarExclusao(p),
                             child: const Padding(
@@ -1566,7 +1799,9 @@ class _FeedScreenState extends State<FeedScreen> {
           tela: const FeedbackGestorScreen(),
         ),
       if (_feedbacksPresenciaisPendentes.isNotEmpty) _buildFeedbackPresencialPendenteCard(),
+      for (final v in _visitasChegaram) _buildVisitaChegouCard(v),
       for (final p in _pendenciasChamadoTi) _buildChamadoTiPendenciaCard(p),
+      for (final s in _solicitacoesParaValidar) _buildSolicitacaoValidarCard(s),
       if (_chamadosParaAvaliar.isNotEmpty) _buildChamadoTiAvaliarCard(),
       if (_pesquisaExperienciaPendente != null)
         _buildPesquisaExperienciaCard(),
@@ -2521,7 +2756,17 @@ class _InlineComposer extends StatefulWidget {
   final ApiService api;
   final VoidCallback onPublicado;
 
-  const _InlineComposer({required this.api, required this.onPublicado});
+  /// Post pendente a editar: o mesmo composer, já preenchido (texto, foto,
+  /// "Para:" e menções). Aberto dentro de um bottom sheet.
+  final FeedPostModel? existente;
+  final VoidCallback? onCancelar;
+
+  const _InlineComposer({
+    required this.api,
+    required this.onPublicado,
+    this.existente,
+    this.onCancelar,
+  });
 
   @override
   State<_InlineComposer> createState() => _InlineComposerState();
@@ -2552,9 +2797,51 @@ class _InlineComposerState extends State<_InlineComposer> {
   bool _enviando = false;
   bool _expandido = false;
 
+  // Edição: fotos que o post já tem (URLs); a foto nova continua em _imagemBytes.
+  final List<String> _imagensExistentes = [];
+  bool get _editando => widget.existente != null;
+
+  /// Preenche o composer com o post que está sendo editado.
+  void _preencherDoExistente() {
+    final e = widget.existente!;
+    final texto = e.conteudo ?? '';
+    // Registra as @menções do texto para voltarem coloridas.
+    for (final m in RegExp(r'@\[[^\]]+\]|@\S+').allMatches(texto)) {
+      _ctrl.addMention(m.group(0)!);
+    }
+    _ctrl.text = texto;
+    _expandido = true;
+    final dest = e.destinatario;
+    if (dest.startsWith('@setor:')) {
+      _tipoDestino = 'setor';
+      _setoresSel = dest
+          .substring(7)
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toSet();
+    } else if (dest.startsWith('@colaborador:')) {
+      _tipoDestino = 'pessoas';
+      final corpo = dest.substring(13);
+      final barra = corpo.indexOf('|');
+      final ids = (barra >= 0 ? corpo.substring(0, barra) : corpo).split(',');
+      final nomes = barra >= 0 ? corpo.substring(barra + 1).split(', ') : <String>[];
+      _pessoasSel = [
+        for (var i = 0; i < ids.length; i++)
+          (id: ids[i].trim(), nome: i < nomes.length ? nomes[i] : ids[i].trim()),
+      ];
+    }
+    _atualizarDestino();
+    _imagensExistentes.addAll((e.imagemUrl ?? '')
+        .split('\n')
+        .map((u) => u.trim())
+        .where((u) => u.isNotEmpty));
+  }
+
   @override
   void initState() {
     super.initState();
+    if (widget.existente != null) _preencherDoExistente();
     _ctrl.addListener(_onTextoMudou);
     _focusNode.addListener(() {
       if (_focusNode.hasFocus && !_expandido) {
@@ -2737,7 +3024,39 @@ class _InlineComposerState extends State<_InlineComposer> {
     _imagemNome = null;
   });
 
+  Future<void> _salvarEdicao() async {
+    final conteudo = _ctrl.text.trim();
+    if (conteudo.isEmpty && _imagemBytes == null && _imagensExistentes.isEmpty) return;
+    setState(() => _enviando = true);
+    final ok = await widget.api.editarPost(
+      widget.existente!.id,
+      conteudo: conteudo,
+      destinatario: _destinatario,
+      imagensAtuais: _imagensExistentes,
+      imagemBytes: _imagemBytes,
+      imagemNome: _imagemNome,
+    );
+    if (!mounted) return;
+    setState(() => _enviando = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? (_destinatario == 'todos'
+                  ? 'Post atualizado. Continua aguardando aprovação.'
+                  : 'Post atualizado e publicado!')
+              : 'Não foi possível editar: o post já pode ter sido aprovado.',
+          style: AppTextStyles.corpoNormal.copyWith(color: Colors.white),
+        ),
+        backgroundColor: ok ? const Color(0xFFF59E0B) : Colors.red,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    if (ok) widget.onPublicado();
+  }
+
   Future<void> _publicar() async {
+    if (_editando) return _salvarEdicao();
     final conteudo = _ctrl.text.trim();
     if (conteudo.isEmpty && _imagemBytes == null) return;
 
@@ -2799,7 +3118,9 @@ class _InlineComposerState extends State<_InlineComposer> {
   @override
   Widget build(BuildContext context) {
     final colab = widget.api.colaboradorAtual;
-    final temConteudo = _ctrl.text.trim().isNotEmpty || _imagemBytes != null;
+    final temConteudo = _ctrl.text.trim().isNotEmpty ||
+        _imagemBytes != null ||
+        _imagensExistentes.isNotEmpty;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -2929,6 +3250,42 @@ class _InlineComposerState extends State<_InlineComposer> {
                         _buildSugestoes(),
                       ],
 
+                      // Edição: fotos que o post já tem (cada uma removível)
+                      for (var i = 0; i < _imagensExistentes.length; i++) ...[
+                        const SizedBox(height: 12),
+                        Stack(
+                          alignment: Alignment.topRight,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.network(
+                                _imagensExistentes[i],
+                                height: 180,
+                                width: double.infinity,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: () =>
+                                  setState(() => _imagensExistentes.removeAt(i)),
+                              child: Container(
+                                margin: const EdgeInsets.all(8),
+                                padding: const EdgeInsets.all(4),
+                                decoration: const BoxDecoration(
+                                  color: Colors.black54,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.close_rounded,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+
                       // Preview da imagem
                       if (_imagemBytes != null) ...[
                         const SizedBox(height: 12),
@@ -2993,6 +3350,15 @@ class _InlineComposerState extends State<_InlineComposer> {
                     _focusNode.requestFocus();
                   }),
                   const Spacer(),
+                  if (_editando && !_enviando) ...[
+                    TextButton(
+                      onPressed: widget.onCancelar,
+                      child: Text('Cancelar',
+                          style: GoogleFonts.poppins(
+                              fontSize: 13, color: AppColors.cinzaTexto)),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   _enviando
                       ? const SizedBox(
                           width: 20,
@@ -3020,7 +3386,7 @@ class _InlineComposerState extends State<_InlineComposer> {
                             ),
                           ),
                           child: Text(
-                            'Publicar',
+                            _editando ? 'Salvar alterações' : 'Publicar',
                             style: GoogleFonts.poppins(
                               fontWeight: FontWeight.w600,
                               fontSize: 13,
@@ -3683,6 +4049,8 @@ class _PostCard extends StatelessWidget {
   final FeedPostModel post;
   final int? meuId;
   final VoidCallback onExcluir;
+  /// Editar o texto (só aparece para post próprio ainda pendente).
+  final VoidCallback? onEditar;
   /// Prévia de um post ainda pendente/rejeitado: sem menu de excluir nem
   /// reações.
   final bool preview;
@@ -3695,6 +4063,7 @@ class _PostCard extends StatelessWidget {
     required this.post,
     required this.meuId,
     required this.onExcluir,
+    this.onEditar,
     this.preview = false,
     this.enquete,
   });
@@ -3964,8 +4333,22 @@ class _PostCard extends StatelessWidget {
                   PopupMenuButton<String>(
                     onSelected: (v) {
                       if (v == 'excluir') onExcluir();
+                      if (v == 'editar') onEditar?.call();
                     },
                     itemBuilder: (_) => [
+                      if (post.isPendente && onEditar != null)
+                        PopupMenuItem(
+                          value: 'editar',
+                          child: Row(
+                            children: [
+                              Icon(Icons.edit_outlined,
+                                  color: AppColors.cinzaTexto, size: 18),
+                              const SizedBox(width: 8),
+                              Text('Editar',
+                                  style: GoogleFonts.poppins(fontSize: 13)),
+                            ],
+                          ),
+                        ),
                       PopupMenuItem(
                         value: 'excluir',
                         child: Row(

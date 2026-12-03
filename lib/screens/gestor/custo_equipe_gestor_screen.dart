@@ -198,6 +198,100 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
   // gráfico
   int _modoGrafico = 2; // 0 por tipo de custo, 1 eventos variáveis, 2 variação
 
+  // Situação do RM de cada pessoa + filtro (todas marcadas; desmarque o que não quer considerar).
+  Map<String, Map<String, dynamic>> _pessoas = {};
+  List<({String cod, String desc, int qtd})> _sitOpcoes = [];
+  Set<String> _sitSel = {};
+  bool _pessoasCarregadas = false;
+
+  /// Matrículas que entram na análise: as da equipe com a situação marcada.
+  List<String> get _mats => widget.matriculas.where((m) {
+        final p = _pessoas[m];
+        if (p == null) return true;
+        return _sitSel.contains('${p['situacao'] ?? ''}');
+      }).toList();
+
+  String _descSit(Map<String, dynamic>? p) {
+    final d = '${p?['situacao_descricao'] ?? ''}'.trim();
+    if (d.isNotEmpty) return d;
+    final c = '${p?['situacao'] ?? ''}'.trim();
+    return c.isEmpty ? 'Sem situação' : 'Situação $c';
+  }
+
+  Future<void> _carregarPessoas() async {
+    if (_pessoasCarregadas) return;
+    _pessoasCarregadas = true;
+    try {
+      final l = widget.matriculas.isEmpty ? <Map<String, dynamic>>[] : await _api.folhaPessoasSituacao(widget.matriculas);
+      final porSit = <String, ({String desc, int qtd})>{};
+      for (final p in l) {
+        final c = '${p['situacao'] ?? ''}';
+        final atual = porSit[c];
+        porSit[c] = (desc: atual?.desc ?? _descSit(p), qtd: (atual?.qtd ?? 0) + 1);
+      }
+      _pessoas = {for (final p in l) '${p['matricula']}': p};
+      _sitOpcoes = [for (final e in porSit.entries) (cod: e.key, desc: e.value.desc, qtd: e.value.qtd)]
+        ..sort((a, b) => b.qtd.compareTo(a.qtd));
+      _sitSel = {for (final o in _sitOpcoes) o.cod};
+    } catch (_) {
+      // sem a situação: segue com todos
+    }
+  }
+
+  Future<void> _escolherSituacoes() async {
+    final sel = {..._sitSel};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text('O que levar em consideração',
+              style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.w700)),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Situação do colaborador no RM. Desmarque para tirar da análise.',
+                  style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
+              const SizedBox(height: 8),
+              for (final o in _sitOpcoes)
+                CheckboxListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: sel.contains(o.cod),
+                  activeColor: _cor,
+                  title: Text('${o.desc} (${o.qtd})', style: GoogleFonts.poppins(fontSize: 13)),
+                  onChanged: (v) => setD(() => v == true ? sel.add(o.cod) : sel.remove(o.cod)),
+                ),
+            ]),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => setD(() => sel
+                ..clear()
+                ..addAll(_sitOpcoes.map((o) => o.cod))),
+              child: const Text('Marcar todas'),
+            ),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(backgroundColor: _cor, foregroundColor: Colors.white),
+              child: const Text('Aplicar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _sitSel = sel);
+    _carregar();
+  }
+
+  Widget _filtroSituacoes() => _sitOpcoes.length <= 1
+      ? const SizedBox.shrink()
+      : OutlinedButton.icon(
+          onPressed: _escolherSituacoes,
+          icon: const Icon(Icons.filter_list_rounded, size: 18),
+          label: Text('Situações (${_sitSel.length}/${_sitOpcoes.length})', style: GoogleFonts.poppins(fontSize: 12.5)),
+        );
+
   @override
   void initState() {
     super.initState();
@@ -210,7 +304,8 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
       _erro = null;
     });
     try {
-      if (widget.matriculas.isEmpty) {
+      await _carregarPessoas();
+      if (_mats.isEmpty) {
         setState(() {
           _mensal = [];
           _carregando = false;
@@ -218,8 +313,8 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
         return;
       }
       final r = await Future.wait<dynamic>([
-        _api.folhaEquipeMensal(widget.matriculas),
-        _api.folhaEquipeEventosSerie(widget.matriculas),
+        _api.folhaEquipeMensal(_mats),
+        _api.folhaEquipeEventosSerie(_mats),
       ]);
       if (!mounted) return;
       _mensal = r[0] as List<Map<String, dynamic>>;
@@ -252,9 +347,9 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
     setState(() => _carregandoMes = true);
     try {
       final r = await Future.wait<dynamic>([
-        _api.folhaEquipeColaboradores(widget.matriculas, ano, mes),
-        _api.folhaEquipeEventos(widget.matriculas, ano, mes),
-        _api.listarExternosDoGrupo(widget.matriculas, ano, mes),
+        _api.folhaEquipeColaboradores(_mats, ano, mes),
+        _api.folhaEquipeEventos(_mats, ano, mes),
+        _api.listarExternosDoGrupo(_mats, ano, mes),
       ]);
       if (!mounted) return;
       setState(() {
@@ -341,7 +436,20 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
       );
     }
     if (widget.matriculas.isEmpty) return _vazio('Nenhum colaborador na equipe.');
-    if (_mensal.isEmpty) return _vazio('Ainda não há folha liberada para a sua equipe.');
+    if (_mats.isEmpty || _mensal.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(_mats.isEmpty ? 'Nenhuma situação marcada.' : 'Ainda não há folha liberada para a sua equipe.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(fontSize: 13, color: AppColors.cinzaTexto)),
+            const SizedBox(height: 12),
+            _filtroSituacoes(),
+          ]),
+        ),
+      );
+    }
     final atual = _atual;
     return RefreshIndicator(
       color: _cor,
@@ -349,8 +457,14 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 40),
         children: [
-          Text('${widget.matriculas.length} colaboradores na equipe (toda a cadeia abaixo de você)',
-              style: GoogleFonts.poppins(fontSize: 12.5, color: AppColors.cinzaTexto)),
+          Row(children: [
+            Expanded(
+              child: Text('${_mats.length} colaboradores na equipe (toda a cadeia abaixo de você)',
+                  style: GoogleFonts.poppins(fontSize: 12.5, color: AppColors.cinzaTexto)),
+            ),
+            const SizedBox(width: 8),
+            _filtroSituacoes(),
+          ]),
           const SizedBox(height: 10),
           DropdownButtonFormField<String>(
             value: '$_ano-$_mes',
@@ -387,7 +501,7 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
             _abaChip('O que mudou', 0),
             _abaChip('Colaboradores', 1),
             _abaChip('Eventos', 2),
-            _abaChip('Por fora (${_externos.length})', 3),
+            _abaChip('Adicionais (${_externos.length})', 3),
           ]),
           const SizedBox(height: 12),
           if (_carregandoMes)
@@ -467,7 +581,7 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
       ]),
       const SizedBox(height: 10),
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(child: kpi('Pagamentos por fora', _moeda(_n(atual['externos'])), _corFora)),
+        Expanded(child: kpi('Adicionais', _moeda(_n(atual['externos'])), _corFora)),
         const SizedBox(width: 10),
         Expanded(child: kpi('Descontos (do colaborador)', _moeda(_n(atual['descontos'])), AppColors.erro)),
       ]),
@@ -590,7 +704,7 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
       Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
         _chip('Custo', _filtroTipo == 'Custo', () => setState(() => _filtroTipo = 'Custo')),
         _chip('Proventos', _filtroTipo == 'Provento', () => setState(() => _filtroTipo = 'Provento')),
-        _chip('Por fora', _filtroTipo == 'Por fora', () => setState(() => _filtroTipo = 'Por fora')),
+        _chip('Adicionais', _filtroTipo == 'Por fora', () => setState(() => _filtroTipo = 'Por fora')),
         _chip('Descontos', _filtroTipo == 'Desconto', () => setState(() => _filtroTipo = 'Desconto')),
       ]),
       const SizedBox(height: 4),
@@ -644,7 +758,7 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
                     style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w500, color: AppColors.dark)),
                 if (m.novo) _etiqueta('novo', _corFgts),
                 if (m.zerou) _etiqueta('zerou', _corNeutra),
-                if (m.ev.tipo == 'Por fora') _etiqueta('por fora', _corFora),
+                if (m.ev.tipo == 'Por fora') _etiqueta('adicional', _corFora),
                 if (m.ev.tipo == 'Encargo') _etiqueta('encargo', _corFgts),
               ]),
               const SizedBox(height: 2),
@@ -753,7 +867,7 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
         return [
           ('Proventos', _n(m['proventos']), _cor),
           ('FGTS', _n(m['fgts']), _corFgts),
-          ('Por fora', _n(m['externos']), _corFora),
+          ('Adicionais', _n(m['externos']), _corFora),
         ];
       }
       final k = _k(m['ano'] as int, m['mes'] as int);
@@ -769,7 +883,7 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
     }
 
     final legenda = _modoGrafico == 0
-        ? [('Proventos', _cor), ('FGTS', _corFgts), ('Por fora', _corFora)]
+        ? [('Proventos', _cor), ('FGTS', _corFgts), ('Adicionais', _corFora)]
         : [
             for (var i = 0; i < top.length; i++) (top[i].descricao, _paletaEventos[i % _paletaEventos.length]),
             ('Outros', _corOutros),
@@ -900,7 +1014,10 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
                 final cor = sobe ? _corAlta : _corBaixa;
                 final rotulo = Text('${_moedaSinal(m.delta)}${m.novo ? ' · novo' : m.zerou ? ' · zerou' : ''}',
                     style: GoogleFonts.poppins(fontSize: 11, fontWeight: FontWeight.w600, color: cor));
+                // Largura cheia: sem ela o Stack encolhe pro tracinho central (1px) e
+                // corta as barras/rótulos posicionados.
                 return SizedBox(
+                  width: c.maxWidth,
                   height: 24,
                   child: Stack(alignment: Alignment.center, children: [
                     Container(width: 1, height: 24, color: const Color(0xFFCBD5E1)),
@@ -1008,11 +1125,21 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
                     Text('${l[i]['nome'] ?? '(sem cadastro)'} · ${l[i]['matricula']}',
                         style: GoogleFonts.poppins(
                             fontSize: 12.5, fontWeight: FontWeight.w500, color: AppColors.dark)),
+                    Builder(builder: (_) {
+                      final p = _pessoas['${l[i]['matricula']}'];
+                      final setor = '${p?['setor'] ?? ''}'.trim();
+                      final ativa = '${p?['situacao'] ?? ''}' == 'A';
+                      final txt = [if (setor.isNotEmpty) setor, if (p != null) _descSit(p)].join(' · ');
+                      if (txt.isEmpty) return const SizedBox.shrink();
+                      return Text(txt,
+                          style: GoogleFonts.poppins(
+                              fontSize: 11, color: (p == null || ativa) ? AppColors.cinzaTexto : AppColors.laranja));
+                    }),
                     const SizedBox(height: 2),
                     Wrap(spacing: 10, children: [
                       _miniValor('Proventos', _n(l[i]['proventos'])),
                       _miniValor('FGTS', _n(l[i]['fgts'])),
-                      _miniValor('Por fora', _n(l[i]['externos']), cor: _corFora),
+                      _miniValor('Adicionais', _n(l[i]['externos']), cor: _corFora),
                     ]),
                   ]),
                 ),
@@ -1098,7 +1225,7 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
   List<Widget> _listaExternos() {
     final nomes = {for (final c in _colabs) '${c['matricula']}': '${c['nome']}'};
     final total = _externos.fold<double>(0, (s, e) => s + _n(e['valor']));
-    if (_externos.isEmpty) return [_vazio('Nenhum pagamento por fora neste mês.')];
+    if (_externos.isEmpty) return [_vazio('Nenhum adicional neste mês.')];
     return [
       _cartao([
         for (var i = 0; i < _externos.length; i++)
@@ -1125,7 +1252,7 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(children: [
             Expanded(
-                child: Text('Total por fora', style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w700))),
+                child: Text('Total de adicionais', style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w700))),
             Text(_moeda(total), style: GoogleFonts.poppins(fontSize: 13, fontWeight: FontWeight.w700, color: _corFora)),
           ]),
         ),
@@ -1138,14 +1265,11 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
   Future<void> _abrirEvento(Map<String, dynamic> e) async {
     await showDialog<void>(
       context: context,
-      builder: (_) => _DialogCarrega(
+      builder: (_) => _DialogEventoPorSetor(
         titulo: '${e['codigo']} · ${e['descricao']}',
-        carregar: () async {
-          final l = await _api.folhaEquipeEventoDetalhe(widget.matriculas, _ano!, _mes!, '${e['codigo']}');
-          return [
-            for (final r in l) (r['nome'] ?? '(sem cadastro)', '${r['matricula']}', _n(r['valor']), false),
-          ];
-        },
+        pessoas: _pessoas,
+        descSit: _descSit,
+        carregar: () => _api.folhaEquipeEventoDetalhe(_mats, _ano!, _mes!, '${e['codigo']}'),
       ),
     );
   }
@@ -1155,7 +1279,8 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
     await showDialog<void>(
       context: context,
       builder: (_) => _DialogCarrega(
-        titulo: '${c['nome'] ?? 'Matrícula $mat'} · ${_mesesNome[_mes! - 1]}/$_ano',
+        titulo: '${c['nome'] ?? 'Matrícula $mat'} · ${_mesesNome[_mes! - 1]}/$_ano'
+            '${_pessoas[mat] == null ? '' : '\n${_descSit(_pessoas[mat])}${'${_pessoas[mat]?['setor'] ?? ''}'.isEmpty ? '' : ' · ${_pessoas[mat]?['setor']}'}'}',
         carregar: () async {
           final ev = await _api.folhaEquipeEventos([mat], _ano!, _mes!);
           final ex = await _api.listarExternosDoGrupo([mat], _ano!, _mes!);
@@ -1169,6 +1294,103 @@ class _AnaliseEquipeViewState extends State<_AnaliseEquipeView> {
           ];
         },
       ),
+    );
+  }
+}
+
+/// Quem recebeu o evento, AGRUPADO POR SETOR (com subtotal) e com a situação de cada pessoa.
+class _DialogEventoPorSetor extends StatefulWidget {
+  final String titulo;
+  final Map<String, Map<String, dynamic>> pessoas;
+  final String Function(Map<String, dynamic>?) descSit;
+  final Future<List<Map<String, dynamic>>> Function() carregar;
+  const _DialogEventoPorSetor(
+      {required this.titulo, required this.pessoas, required this.descSit, required this.carregar});
+
+  @override
+  State<_DialogEventoPorSetor> createState() => _DialogEventoPorSetorState();
+}
+
+class _DialogEventoPorSetorState extends State<_DialogEventoPorSetor> {
+  bool _carregando = true;
+  String? _erro;
+  List<Map<String, dynamic>> _linhas = [];
+
+  @override
+  void initState() {
+    super.initState();
+    widget.carregar().then((l) {
+      if (!mounted) return;
+      setState(() {
+        _linhas = l;
+        _carregando = false;
+      });
+    }).catchError((e) {
+      if (!mounted) return;
+      setState(() {
+        _erro = '$e';
+        _carregando = false;
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final grupos = <String, List<Map<String, dynamic>>>{};
+    for (final r in _linhas) {
+      final setor = '${widget.pessoas['${r['matricula']}']?['setor'] ?? ''}'.trim();
+      grupos.putIfAbsent(setor.isEmpty ? 'Sem setor' : setor, () => []).add(r);
+    }
+    double total(List<Map<String, dynamic>> l) => l.fold<double>(0, (s, r) => s + _n(r['valor']));
+    final setores = grupos.keys.toList()..sort((a, b) => total(grupos[b]!).compareTo(total(grupos[a]!)));
+    return AlertDialog(
+      title: Text(widget.titulo, style: GoogleFonts.poppins(fontSize: 15, fontWeight: FontWeight.w700)),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: 460,
+        child: _carregando
+            ? const Center(child: CircularProgressIndicator(color: _cor))
+            : _erro != null
+                ? Text(_erro!, style: GoogleFonts.poppins(fontSize: 12.5))
+                : ListView(children: [
+                    for (final setor in setores) ...[
+                      Container(
+                        color: const Color(0xFFF1F5F9),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        child: Row(children: [
+                          Expanded(
+                            child: Text('$setor (${grupos[setor]!.length})',
+                                style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.dark)),
+                          ),
+                          Text(formatarValorFolha(total(grupos[setor]!)),
+                              style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w700, color: _cor)),
+                        ]),
+                      ),
+                      for (final r in grupos[setor]!)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          child: Row(children: [
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text('${r['nome'] ?? '(sem cadastro)'} · ${r['matricula']}',
+                                    style: GoogleFonts.poppins(fontSize: 12.5, color: AppColors.dark)),
+                                if (widget.pessoas['${r['matricula']}'] != null)
+                                  Text(widget.descSit(widget.pessoas['${r['matricula']}']),
+                                      style: GoogleFonts.poppins(
+                                          fontSize: 11,
+                                          color: '${widget.pessoas['${r['matricula']}']?['situacao']}' == 'A'
+                                              ? AppColors.cinzaTexto
+                                              : AppColors.laranja)),
+                              ]),
+                            ),
+                            Text(formatarValorFolha(_n(r['valor'])),
+                                style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          ]),
+                        ),
+                    ],
+                  ]),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Fechar'))],
     );
   }
 }
@@ -1451,7 +1673,7 @@ class _DialogCarregaState extends State<_DialogCarrega> {
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text('${l.$1}',
                                   style: GoogleFonts.poppins(fontSize: 12.5, color: AppColors.dark)),
-                              Text(l.$2, style: GoogleFonts.poppins(fontSize: 11, color: AppColors.cinzaTexto)),
+                              Text(l.$2 == 'Por fora' ? 'Adicional' : l.$2, style: GoogleFonts.poppins(fontSize: 11, color: AppColors.cinzaTexto)),
                             ]),
                           ),
                           const SizedBox(width: 8),

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'lojinha_fila_service.dart';
 import 'sessao_servidor.dart';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
@@ -311,7 +312,12 @@ class ApiService {
     try {
       await _client
           .from('colaboradores')
-          .update({'fcm_token': token})
+          .update({
+            'fcm_token': token,
+            // iOS ou Android: permite notificar só uma plataforma e saber quem usa o quê.
+            'plataforma_app': defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android',
+            'plataforma_atualizada_em': DateTime.now().toUtc().toIso8601String(),
+          })
           .eq('id', id);
       return 'ok';
     } catch (e) {
@@ -462,10 +468,33 @@ class ApiService {
     return List<Map<String, dynamic>>.from(r as List);
   }
 
+  /// CPF, e-mail e telefone do próprio colaborador (e-mail já considera a correção feita no app).
+  Future<({String cpf, String email, String telefone})> tdMeuContato() async {
+    try {
+      final r = await _client.rpc('app_meu_contato') as List;
+      if (r.isNotEmpty) {
+        return (
+          cpf: '${r.first['cpf'] ?? ''}',
+          email: '${r.first['email'] ?? ''}',
+          telefone: '${r.first['telefone'] ?? ''}',
+        );
+      }
+    } catch (_) {}
+    return (cpf: '', email: '', telefone: '');
+  }
+
+  /// Guarda a correção de e-mail/telefone feita pelo colaborador (não é sobrescrita pelo sync do RM).
+  Future<void> atualizarMeuContato({required String email, required String telefone}) async {
+    await _client.rpc('app_atualizar_meu_contato', params: {'p_email': email, 'p_telefone': telefone});
+  }
+
   Future<void> tdSolicitarAcesso({
     required ColaboradorModel colab,
     required String unidade,
     required String interesse,
+    String? cpf,
+    String? email,
+    String? telefone,
   }) async {
     await _client.from('td_solicitacoes_acesso').insert({
       'colaborador_id': colab.id,
@@ -475,6 +504,9 @@ class ApiService {
       'setor': colab.setor,
       'unidade': unidade,
       'interesse': interesse.trim(),
+      'cpf': cpf,
+      'email': email,
+      'telefone': telefone,
     });
   }
 
@@ -635,11 +667,29 @@ class ApiService {
   }
 
   /// Competências ocultas, MENOS as que têm prévia vigente (a prévia aparece com marca d'água).
-  Future<Set<String>> _ocultasParaColaborador() async {
-    final r = await Future.wait([listarCompetenciasFolhaOcultas(), listarFolhaPreviasVigentes()]);
-    final ocultas = r[0] as Set<String>;
-    final previas = r[1] as Map<String, DateTime>;
-    return ocultas.difference(previas.keys.toSet());
+  // Cache curto: a tela do contracheque chama isso uma vez por competência (cada chamada eram 4 consultas).
+  Set<String>? _ocultasCache;
+  DateTime? _ocultasCacheEm;
+  Future<Set<String>>? _ocultasEmCurso;
+
+  Future<Set<String>> _ocultasParaColaborador() {
+    final em = _ocultasCacheEm;
+    if (_ocultasCache != null && em != null && DateTime.now().difference(em).inSeconds < 45) {
+      return Future.value(_ocultasCache);
+    }
+    return _ocultasEmCurso ??= () async {
+      try {
+        final r = await Future.wait([listarCompetenciasFolhaOcultas(), listarFolhaPreviasVigentes()]);
+        final ocultas = r[0] as Set<String>;
+        final previas = r[1] as Map<String, DateTime>;
+        final out = ocultas.difference(previas.keys.toSet());
+        _ocultasCache = out;
+        _ocultasCacheEm = DateTime.now();
+        return out;
+      } finally {
+        _ocultasEmCurso = null;
+      }
+    }();
   }
 
   Future<List<Map<String, dynamic>>> listarCompetenciasContracheque() async {
@@ -1347,6 +1397,30 @@ class ApiService {
   /// manualmente em `gestor_setores` (gestor de mais de um setor) e aos
   /// setores onde ele está atribuído como gestor/coordenador/supervisor na
   /// Administração de Setor (`setor_hierarquia`) — mesma regra do painel web.
+  // ── Liberação de funções de gestor por pessoa (setor / função / telas) ──
+  // Tabela `gestor_liberacoes` (o painel grava em Performance > Liberação de gestor).
+  Future<List<Map<String, dynamic>>> liberacoesGestor(int colaboradorId) async {
+    try {
+      final res = await _client
+          .from('gestor_liberacoes')
+          .select('id, setor, funcao, telas')
+          .eq('colaborador_id', colaboradorId);
+      return List<Map<String, dynamic>>.from(res as List);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Ids das telas de Gestão de Equipe liberadas à pessoa logada (união de todas as linhas).
+  Future<Set<String>> telasGestorLiberadas() async {
+    final colab = colaboradorAtual;
+    if (colab == null) return {};
+    final l = await liberacoesGestor(colab.id);
+    return {
+      for (final r in l) ...((r['telas'] as List?) ?? const []).map((e) => '$e'),
+    };
+  }
+
   Future<List<String>> buscarSetoresEfetivosDoGestor() async {
     final colab = colaboradorAtual;
     if (colab == null) return [];
@@ -1367,6 +1441,11 @@ class ApiService {
         .inFilter('nivel', _niveisComAcessoDeGestor);
     for (final h in (hierarquia as List)) {
       final s = h['setor'] as String?;
+      if (s != null && s.isNotEmpty) setores.add(s);
+    }
+    // Setores liberados à pessoa em "Liberação de funções de gestor" (painel).
+    for (final l in await liberacoesGestor(colab.id)) {
+      final s = l['setor'] as String?;
       if (s != null && s.isNotEmpty) setores.add(s);
     }
     // O setor de lotação só vale quando não há nenhum setor atribuído; senão
@@ -1454,8 +1533,15 @@ class ApiService {
         apenasLiderDireto: apenasLiderDireto, funcionalidade: funcionalidade);
     final setoresComHierarquia = vinculos.setoresComHierarquia;
     final idsPermitidos = vinculos.meus;
-    final setoresSemHierarquia =
-        setores.where((s) => !setoresComHierarquia.contains(s)).toList();
+    final libs = await liberacoesGestor(responsavelId);
+    // Setor liberado só para uma função não pode virar "setor inteiro" por não ter hierarquia.
+    final setoresSoPorFuncao = {
+      for (final l in libs)
+        if ((l['funcao'] as String?)?.isNotEmpty ?? false) l['setor'] as String,
+    };
+    final setoresSemHierarquia = setores
+        .where((s) => !setoresComHierarquia.contains(s) && !setoresSoPorFuncao.contains(s))
+        .toList();
 
     final resultados = <int, Map<String, dynamic>>{};
 
@@ -1474,6 +1560,22 @@ class ApiService {
           .inFilter('setor', setoresSemHierarquia)
           .eq('demitido', false);
       for (final c in (data as List)) {
+        resultados[c['id'] as int] = c as Map<String, dynamic>;
+      }
+    }
+
+    // Liberações por pessoa: o setor inteiro, ou só quem tem a função (cargo) escolhida.
+    for (final l in libs) {
+      final setor = l['setor'] as String?;
+      if (setor == null || !setores.contains(setor)) continue;
+      var q = _client
+          .from('colaboradores')
+          .select(kColabCols)
+          .eq('setor', setor)
+          .eq('demitido', false);
+      final funcao = l['funcao'] as String?;
+      if (funcao != null && funcao.isNotEmpty) q = q.ilike('cargo', funcao);
+      for (final c in (await q as List)) {
         resultados[c['id'] as int] = c as Map<String, dynamic>;
       }
     }
@@ -5440,13 +5542,25 @@ class ApiService {
     required int colaboradorId,
     required int modeloId,
     String? foco,
+    bool somentePdi = false,
+    String? trabalhar,
+    String? cargo,
   }) =>
       _gentiaFeedback({
         'modo': 'preencher',
         'colaboradorId': colaboradorId,
         'modeloId': modeloId,
         'foco': foco,
+        if (somentePdi) 'somentePdi': true,
+        if (trabalhar != null && trabalhar.trim().isNotEmpty) 'trabalhar': trabalhar,
+        if (cargo != null && cargo.trim().isNotEmpty) 'cargo': cargo,
       });
+
+  /// Itens ativos da Biblioteca de PDI (não exige perfil de Performance).
+  Future<List<Map<String, dynamic>>> pdiCatalogoListarAtivos() async {
+    final r = await _client.rpc('pdi_catalogo_listar_ativos');
+    return List<Map<String, dynamic>>.from(r as List);
+  }
 
   /// Completa/melhora o feedback livre que o gestor começou a digitar.
   /// `intensidade`: 'elaborar' (padrão) | 'ajustar'.
@@ -6669,6 +6783,51 @@ class ApiService {
         'status': status,
       });
       return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Edita um post do próprio autor (texto, fotos e "Para:"), só enquanto ainda
+  /// está pendente (antes de o Endomarketing aprovar). Depois de aprovado não
+  /// edita. Se o "Para:" deixar de ser 'todos', o post não precisa mais de
+  /// aprovação e é publicado.
+  Future<bool> editarPost(
+    int postId, {
+    required String conteudo,
+    required String destinatario,
+    List<String> imagensAtuais = const [],
+    List<int>? imagemBytes,
+    String? imagemNome,
+  }) async {
+    final meuId = colaboradorAtual?.id;
+    if (meuId == null) return false;
+    try {
+      final urls = [...imagensAtuais];
+      if (imagemBytes != null && imagemNome != null) {
+        final ext = imagemNome.split('.').last.toLowerCase();
+        final caminho = 'posts/$meuId/${DateTime.now().millisecondsSinceEpoch}.$ext';
+        await _client.storage.from('feed-imagens').uploadBinary(
+              caminho,
+              Uint8List.fromList(imagemBytes),
+              fileOptions: FileOptions(contentType: 'image/$ext', upsert: false),
+            );
+        urls.add(_client.storage.from('feed-imagens').getPublicUrl(caminho));
+      }
+      if (conteudo.trim().isEmpty && urls.isEmpty) return false;
+      final r = await _client
+          .from('feed_posts')
+          .update({
+            'conteudo': conteudo.trim(),
+            'destinatario': destinatario,
+            'imagem_url': urls.isEmpty ? null : urls.join('\n'),
+            if (destinatario != 'todos') 'status': 'aprovado',
+          })
+          .eq('id', postId)
+          .eq('autor_id', meuId)
+          .eq('status', 'pendente')
+          .select('id');
+      return (r as List).isNotEmpty;
     } catch (_) {
       return false;
     }
@@ -8263,6 +8422,10 @@ class ApiService {
   /// Endomarketing, Performance, RH) só ver o que é da conta dela.
   static const Map<String, String> areaResponsavelPorTipoSolicitacao = {
     'adesao_beneficio': 'dp',
+    'kpi': 'dp',
+    'beneficio_fixo': 'dp',
+    'valor_extra': 'dp',
+    'apontamento_beneficios': 'dp',
     'incentivo_educacional': 'dp',
     'cracha': 'dp',
     'adiantamento_13': 'dp',
@@ -8271,8 +8434,8 @@ class ApiService {
     'treinamento': 'performance',
     'moveis_administrativos': 'facilites',
     'rota': 'facilites',
-    'uber': 'facilites',
-    'uber_fixo': 'facilites',
+    'uber': 'dp',
+    'uber_fixo': 'dp',
     'reembolso_sesmt': 'dp',
   };
 
@@ -8281,6 +8444,12 @@ class ApiService {
     final path = '${DateTime.now().millisecondsSinceEpoch}_$nomeArquivo';
     await _client.storage.from('solicitacoes-anexos').uploadBinary(path, bytes);
     return await _client.storage.from('solicitacoes-anexos').createSignedUrl(path, _kValidadeAnexo);
+  }
+
+  /// Mapa centro de custo -> conta razão (cadastrado pelo DP no painel).
+  Future<Map<String, String>> mapaContaRazaoPorCc() async {
+    final res = await _client.from('cc_conta_razao').select('cod_centro, conta_razao');
+    return {for (final r in res as List) r['cod_centro'] as String: r['conta_razao'] as String};
   }
 
   Future<void> criarSolicitacao({
@@ -8332,6 +8501,39 @@ class ApiService {
     }
     final res = await query.order('criado_em', ascending: false);
     return List<Map<String, dynamic>>.from(res);
+  }
+
+  /// Passos configurados no painel (nome e cor) de todos os tipos.
+  Future<List<Map<String, dynamic>>> listarSolicitacaoEtapas() async {
+    final r = await _client
+        .from('solicitacao_etapas')
+        .select()
+        .eq('ativo', true)
+        .order('ordem');
+    return List<Map<String, dynamic>>.from(r as List);
+  }
+
+  /// Solicitações minhas que aguardam a minha validação (card fixo do feed).
+  Future<List<Map<String, dynamic>>> listarSolicitacoesParaValidar() async {
+    final colab = colaboradorAtual;
+    if (colab == null) return [];
+    final r = await _client
+        .from('solicitacoes')
+        .select()
+        .eq('aberto_por_id', colab.id)
+        .eq('validacao', 'aguardando')
+        .not('status', 'in', '(concluido,cancelado)')
+        .order('atualizado_em');
+    return List<Map<String, dynamic>>.from(r as List);
+  }
+
+  /// Valida ou não valida (não validar exige o motivo).
+  Future<void> validarSolicitacao(int id, {required bool valida, String? motivo}) async {
+    await _client.rpc('app_validar_solicitacao', params: {
+      'p_id': id,
+      'p_valida': valida,
+      'p_motivo': motivo,
+    });
   }
 
   Future<void> atualizarSolicitacao({
@@ -10248,6 +10450,13 @@ class ApiService {
       estado: data['estado'] as String? ?? 'Validação do Usuário',
       tags: data['tags'] as String? ?? 'Reaberto',
     );
+  }
+
+  /// Visitas de hoje (agendadas por mim) que já fizeram check-in no HUG e ainda
+  /// não foram atendidas pela recepção. Alimenta o card da Home.
+  Future<List<Map<String, dynamic>>> listarVisitasChegaram() async {
+    final r = await _client.rpc('visitas_chegaram');
+    return List<Map<String, dynamic>>.from(r as List);
   }
 
   /// Pendências abertas do solicitante nos chamados de TI: 'def_usuario' (a TI

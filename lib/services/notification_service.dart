@@ -1,4 +1,6 @@
 import 'dart:async';
+import '../screens/atestado/atestado_colab_screen.dart';
+import '../screens/contracheque/contracheque_screen.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -230,6 +232,12 @@ class NotificationService {
       case 'aniversario':
       case 'parabens':
         AppNavigator.goToTab(1);
+      case 'recepcao':
+        // Aviso para o responsável do setor / da unidade: a fila fica no painel web; aqui só abre o app.
+        AppNavigator.goToTab(0);
+      case 'visitantes_chegada':
+        // O card "sua visita chegou" fica no topo do Feed.
+        AppNavigator.goToTab(0);
       case 'gestor_exames':
       case 'gestor_feedback':
       case 'gestor_equipe':
@@ -246,6 +254,9 @@ class NotificationService {
             builder: (_) => ChamadosTiScreen(workItemIdParaAbrir: _itemId(data)),
           ),
         );
+      case 'solicitacoes':
+        // Solicitação aguardando validação: o card com Validar / Não validar fica no topo do Feed.
+        AppNavigator.goToTab(0);
       case 'consulta_medica':
         AppNavigator.goToTab(2);
         AppNavigator.navigatorKey.currentState?.push(
@@ -309,6 +320,11 @@ class NotificationService {
         AppNavigator.goToTab(2); // Serviços
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const AtestadoColabScreen()),
+        );
+      case 'contracheque': // contracheque liberado / prévia disponível
+        AppNavigator.goToTab(2); // Serviços
+        AppNavigator.navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const ContrachequeScreen()),
         );
       case 'lojinha': // lojinha abriu / falta 1 h para fechar
         AppNavigator.navigatorKey.currentState?.push(

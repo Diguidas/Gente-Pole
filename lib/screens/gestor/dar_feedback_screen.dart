@@ -55,6 +55,20 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
   List<Map<String, dynamic>> _itensEmpresa = [];
   List<Map<String, dynamic>> _modelos = [];
   int? _modeloSelecionadoId;
+
+  bool get _modeloEhPosAvd {
+    final id = _modeloSelecionadoId;
+    if (id == null) return false;
+    final m = _modelos.where((x) => x['id'] == id);
+    if (m.isEmpty) return false;
+    var t = '${m.first['titulo'] ?? ''} ${m.first['titulo_feedback'] ?? ''}'.toLowerCase();
+    const de = 'áàâãäéèêëíìîïóòôõöúùûüç';
+    const para = 'aaaaaeeeeiiiiooooouuuuc';
+    for (var i = 0; i < de.length; i++) {
+      t = t.replaceAll(de[i], para[i]);
+    }
+    return t.contains('avd') && RegExp(r'pos').hasMatch(t);
+  }
   final Map<int, int> _notasPorItem = {}; // item id -> nota 1-5
 
   bool _presencial = false;
@@ -63,6 +77,7 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
   // próprio campo de resposta (em vez do único _textoCtrl).
   List<Map<String, dynamic>> _perguntasModelo = [];
   final List<TextEditingController> _respostasPerguntas = [];
+  GlobalKey<GentIaPreencherModeloState> _gentiaKey = GlobalKey<GentIaPreencherModeloState>();
   String? _tituloFeedbackModelo;
   String? _objetivoModelo;
 
@@ -223,6 +238,7 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
         c.dispose();
       }
       _respostasPerguntas.clear();
+      _gentiaKey = GlobalKey<GentIaPreencherModeloState>();
       _perguntasModelo = [];
       _tituloFeedbackModelo = null;
       _objetivoModelo = null;
@@ -489,6 +505,9 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
                                 // Gent✦IA: resumo da AVD + elogios; o gestor escolhe o que entra.
                                 if (_perguntasModelo.isNotEmpty)
                                   GentIaPreencherModelo(
+                                    key: _gentiaKey,
+                                    posAvd: _modeloEhPosAvd,
+                                    cargo: _colaboradorSelecionado?['cargo'] as String?,
                                     colaboradorId:
                                         _colaboradorSelecionado?['id'] as int?,
                                     modeloId: _modeloSelecionadoId,
@@ -550,6 +569,32 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
                                               ),
                                             ),
                                           ),
+                                          // Ajuste por pergunta: corrige/melhora a partir do que o gestor editou.
+                                          if (_respostasPerguntas[i].text.trim().isNotEmpty)
+                                            Builder(builder: (context) {
+                                              final g = _gentiaKey.currentState;
+                                              final restantes = g?.ajustesRestantes(i) ?? 2;
+                                              return Padding(
+                                                padding: const EdgeInsets.only(top: 6),
+                                                child: TextButton.icon(
+                                                  onPressed: (g == null || g.ocupada || restantes <= 0)
+                                                      ? null
+                                                      : () => g.ajustarPergunta(i),
+                                                  icon: const Icon(Icons.auto_awesome_rounded,
+                                                      size: 15, color: AppColors.magenta),
+                                                  label: Text(
+                                                      restantes <= 0
+                                                          ? 'Ajustes da Gent✦IA esgotados'
+                                                          : 'Corrigir / melhorar com Gent✦IA ($restantes ${restantes == 1 ? 'restante' : 'restantes'})',
+                                                      style: TextStyle(
+                                                          fontSize: 11.5,
+                                                          fontWeight: FontWeight.w600,
+                                                          color: restantes <= 0
+                                                              ? AppColors.cinzaTexto
+                                                              : AppColors.magenta)),
+                                                ),
+                                              );
+                                            }),
                                         ],
                                       ),
                                     ),
