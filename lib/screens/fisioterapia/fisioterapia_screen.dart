@@ -204,8 +204,8 @@ class _FisioterapiaScreenState extends State<FisioterapiaScreen> {
           _ => AppColors.laranja,
         };
         final label = switch (s.status) {
-          'VEIO' => 'Atendido',
-          'NAO_VEIO' => 'Faltou',
+          'VEIO' => 'Compareceu',
+          'NAO_VEIO' => 'Não Compareceu',
           _ => 'Agendado',
         };
         return Container(

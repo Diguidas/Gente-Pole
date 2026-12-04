@@ -629,6 +629,12 @@ class _AvaliarPeriodoExperienciaGestorScreenState
           }
           final avaliacao = item as Map<String, dynamic>;
           final colab = avaliacao['colaboradores'] as Map?;
+          final adm = DateTime.tryParse('${colab?['data_admissao'] ?? ''}');
+          String fd(DateTime d) =>
+              '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
+          final prazo = adm == null
+              ? ''
+              : '\n45 dias: ${fd(adm.add(const Duration(days: 45)))} · limite dos 90 dias: ${fd(adm.add(const Duration(days: 90)))}';
           return Container(
             margin: const EdgeInsets.only(bottom: 10),
             decoration: BoxDecoration(
@@ -661,11 +667,13 @@ class _AvaliarPeriodoExperienciaGestorScreenState
                           style: const TextStyle(color: _indigo))
                       : null,
                 )),
-                title: Text(colab?['nome'] as String? ?? '',
-                    style:
-                        AppTextStyles.corpoMedio.copyWith(fontWeight: FontWeight.w600)),
-                subtitle:
-                    Text(colab?['cargo'] as String? ?? '', style: AppTextStyles.corpoMinimo),
+                title: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  Text(colab?['nome'] as String? ?? '',
+                      style: AppTextStyles.corpoMedio.copyWith(fontWeight: FontWeight.w600)),
+                  if (alertaPrazoAvpe(adm) != null) seloAlertaAvpe(alertaPrazoAvpe(adm)!),
+                ]),
+                subtitle: Text('${colab?['cargo'] as String? ?? ''}$prazo',
+                    style: AppTextStyles.corpoMinimo),
                 trailing: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
@@ -725,3 +733,26 @@ class _AvaliarPeriodoExperienciaGestorScreenState
     );
   }
 }
+
+/// Alerta de prazo da AVPE: quantos dias faltam para o marco (45 ou 90 dias de casa) em vigor.
+/// Só mostra selo quando faltam 7 dias ou menos (ou já passou). null = sem alerta.
+({String texto, Color cor})? alertaPrazoAvpe(DateTime? admissao) {
+  if (admissao == null) return null;
+  final dias = DateTime.now().difference(admissao).inDays;
+  final marco = ApiService.dentroDaJanelaExperiencia(45, dias) ? 45 : 90;
+  final restantes = marco - dias;
+  if (restantes < 0) {
+    return (texto: 'Atrasada há ${-restantes} dia(s)', cor: const Color(0xFFDC2626));
+  }
+  if (restantes == 0) return (texto: 'Vence hoje', cor: const Color(0xFFDC2626));
+  if (restantes <= 7) {
+    return (texto: 'Vence em $restantes dia(s)', cor: const Color(0xFFEA580C));
+  }
+  return null;
+}
+
+Widget seloAlertaAvpe(({String texto, Color cor}) a) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: a.cor.withOpacity(.12), borderRadius: BorderRadius.circular(20)),
+      child: Text(a.texto, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: a.cor)),
+    );

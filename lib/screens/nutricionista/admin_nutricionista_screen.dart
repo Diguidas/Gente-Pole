@@ -290,6 +290,7 @@ class _AdminNutricionistaScreenState
       backgroundColor: AppColors.fundo,
       appBar: AppBar(
         backgroundColor: AppColors.branco,
+        foregroundColor: AppColors.dark,
         elevation: 0,
         centerTitle: false,
         title: Row(children: [

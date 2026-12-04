@@ -352,6 +352,7 @@ class _AcompanhamentoExperienciaGestorState
     final adm = _adm(a);
     final dias = adm == null ? null : DateTime.now().difference(adm).inDays;
     final marco = adm?.add(const Duration(days: 45));
+    final fim90 = adm?.add(const Duration(days: 90));
     final lideres = [for (final l in (a['lideres'] as List)) '${l['nome']}'];
     final direto = a['lider_direto'] as Map?;
     final status = a['status'] as String;
@@ -390,7 +391,7 @@ class _AcompanhamentoExperienciaGestorState
             ].join(' · '),
             style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
         if (marco != null)
-          Text('45 dias em ${_fmt(marco)}',
+          Text('45 dias em ${_fmt(marco)}${fim90 == null ? '' : ' · limite dos 90 dias: ${_fmt(fim90)}'}',
               style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.cinzaTexto)),
         const SizedBox(height: 4),
         Text.rich(TextSpan(

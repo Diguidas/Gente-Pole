@@ -370,7 +370,7 @@ class _TabMinhasVagas extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        v.titulo,
+                        'Vaga Nº ${v.id} · ${v.titulo}',
                         style: GoogleFonts.poppins(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,

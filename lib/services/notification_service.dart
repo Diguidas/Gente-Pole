@@ -1,4 +1,6 @@
 import 'dart:async';
+import '../screens/atestado/atestado_colab_screen.dart';
+import '../screens/contracheque/contracheque_screen.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -15,6 +17,7 @@ import '../screens/feedback/feedback_gestor_colab_screen.dart';
 import '../screens/lojinha/lojinha_home_screen.dart';
 import '../screens/pesquisa/pesquisa_list_screen.dart';
 import '../screens/gestor/vagas_gestor_screen.dart';
+import '../screens/oportunidades/eu_crio_oportunidades_screen.dart';
 import '../screens/massoterapia/massoterapia_screen.dart';
 import '../screens/nutricionista/nutricionista_screen.dart';
 import '../screens/fisioterapia/fisioterapia_screen.dart';
@@ -234,6 +237,12 @@ class NotificationService {
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const AniversariantesScreen()),
         );
+      case 'recepcao':
+        // Aviso para o responsável do setor / da unidade: a fila fica no painel web; aqui só abre o app.
+        AppNavigator.goToTab(0);
+      case 'visitantes_chegada':
+        // O card "sua visita chegou" fica no topo do Feed.
+        AppNavigator.goToTab(0);
       case 'gestor_exames':
       case 'gestor_feedback':
       case 'gestor_equipe':
@@ -250,6 +259,9 @@ class NotificationService {
             builder: (_) => ChamadosTiScreen(workItemIdParaAbrir: _itemId(data)),
           ),
         );
+      case 'solicitacoes':
+        // Solicitação aguardando validação: o card com Validar / Não validar fica no topo do Feed.
+        AppNavigator.goToTab(0);
       case 'consulta_medica':
         AppNavigator.goToTab(1);
         AppNavigator.navigatorKey.currentState?.push(
@@ -268,6 +280,12 @@ class NotificationService {
           MaterialPageRoute(
             builder: (_) => VagasGestorScreen(vagaIdParaAbrir: _itemId(data)),
           ),
+        );
+      case 'indicacao_pendente':
+      case 'indicacao':
+        AppNavigator.goToTab(1);
+        AppNavigator.navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const EuCrioOportunidadesScreen()),
         );
       case 'candidato_chat':
         AppNavigator.goToTab(1);
@@ -308,6 +326,16 @@ class NotificationService {
       case 'elogiar': // elogio recebido / resposta ao elogio
         AppNavigator.navigatorKey.currentState?.push(
           MaterialPageRoute(builder: (_) => const ElogiarScreen()),
+        );
+      case 'atestado': // atestado aprovado / rejeitado pelo RM
+        AppNavigator.goToTab(1);
+        AppNavigator.navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const AtestadoColabScreen()),
+        );
+      case 'contracheque': // contracheque liberado / prévia disponível
+        AppNavigator.goToTab(1);
+        AppNavigator.navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const ContrachequeScreen()),
         );
       case 'lojinha': // lojinha abriu / falta 1 h para fechar
         AppNavigator.navigatorKey.currentState?.push(

@@ -38,6 +38,8 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
   List<Map<String, dynamic>> _chamados = [];
   Map<String, dynamic> _status = {};
   Set<int> _avaliados = {};
+  // Pendências abertas do solicitante (por work item): definição da TI / validação.
+  Map<int, Map<String, dynamic>> _pendencias = {};
   bool _loading = true;
   bool _jaAbriuDeepLink = false;
 
@@ -77,9 +79,16 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
     final r = await Future.wait<Object?>([
       _api.buscarStatusChamadosAzure(ids),
       _api.listarChamadosTIAvaliados(ids),
+      _api
+          .listarPendenciasChamadoTI()
+          .catchError((_) => <Map<String, dynamic>>[]),
     ]);
     final status = r[0] as Map<String, dynamic>;
     final avaliados = r[1] as Set<int>;
+    final pendencias = <int, Map<String, dynamic>>{
+      for (final p in r[2] as List<Map<String, dynamic>>)
+        p['azure_work_item_id'] as int: p,
+    };
     _carregadoEm = DateTime.now();
     final colabId = _api.colaboradorAtual?.id.toString();
     if (colabId != null) {
@@ -94,6 +103,7 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
       _chamados = chamados;
       _status = status;
       _avaliados = avaliados;
+      _pendencias = pendencias;
       _loading = false;
     });
 
@@ -286,7 +296,17 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
                       final semRetorno = !removido && tiSemRetorno(info);
                       final corEtapa = removido
                           ? AppColors.erro
-                          : (semRetorno ? const Color(0xFFD97706) : _corEtapa(indiceEtapa, concluido));
+                          : (semRetorno
+                              ? const Color(0xFFD97706)
+                              : (tiCorPorNomeEtapa(etapaAtual) ?? _corEtapa(indiceEtapa, concluido)));
+                      // Pendência só vale se o Azure ainda mostra o card naquela etapa.
+                      final pend = _pendencias[workItemId];
+                      final pendAtiva = (!removido &&
+                              !concluido &&
+                              pend != null &&
+                              tiTipoPendenciaDaEtapa(coluna) == pend['tipo'])
+                          ? pend
+                          : null;
                       final pedeAvaliacao = concluido && !_avaliados.contains(workItemId);
                       final temNovidade = c['notificacao_pendente'] as bool? ?? false;
 
@@ -428,6 +448,10 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
                                       ),
                                     ),
                                   ],
+                                  if (pendAtiva != null) ...[
+                                    const SizedBox(height: 10),
+                                    _BannerPendenciaChamado(pendencia: pendAtiva),
+                                  ],
                                   if (pedeAvaliacao) ...[
                                     const SizedBox(height: 10),
                                     InkWell(
@@ -466,6 +490,41 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
                     },
                   ),
                 ),
+    );
+  }
+}
+
+/// Faixa no card da lista quando o chamado depende do solicitante.
+class _BannerPendenciaChamado extends StatelessWidget {
+  final Map<String, dynamic> pendencia;
+  const _BannerPendenciaChamado({required this.pendencia});
+
+  @override
+  Widget build(BuildContext context) {
+    final definicao = pendencia['tipo'] == 'def_usuario';
+    final cor = definicao ? const Color(0xFFD97706) : const Color(0xFF16A34A);
+    final prazo = tiDataBr(pendencia['validar_ate'] as String?);
+    final texto = definicao
+        ? 'A TI precisa de uma definição sua. Toque para responder.'
+        : (prazo.isNotEmpty
+            ? 'Validação agendada até $prazo. Toque para validar.'
+            : 'Pronto para você validar. Toque para validar, não validar ou agendar.');
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: cor.withOpacity(.1),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: cor.withOpacity(.4)),
+      ),
+      child: Row(children: [
+        Icon(definicao ? Icons.help_outline_rounded : Icons.fact_check_outlined, size: 18, color: cor),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(texto,
+              style: AppTextStyles.corpoMenor.copyWith(fontWeight: FontWeight.w600, color: AppColors.dark)),
+        ),
+      ]),
     );
   }
 }

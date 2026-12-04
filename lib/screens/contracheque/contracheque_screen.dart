@@ -28,6 +28,8 @@ class _ContrachequeScreenState extends State<ContrachequeScreen> {
   List<({int mes, int ano, List<Map<String, dynamic>> periodos})> _competencias = [];
   // null = todos os periodos
   int? _filtroPeriodo;
+  // Prévias vigentes: 'ano-mes' -> data limite.
+  Map<String, DateTime> _previas = {};
 
   /// Periodos que o colaborador realmente tem, na ordem do codigo.
   List<int> get _periodosPresentes {
@@ -59,19 +61,24 @@ class _ContrachequeScreenState extends State<ContrachequeScreen> {
   Future<void> _carregar() async {
     setState(() => _carregando = true);
     try {
-      final competencias = await _api.listarCompetenciasContracheque();
+      // Tudo em paralelo: antes eram dezenas de consultas uma depois da outra.
+      final r = await Future.wait([_api.listarFolhaPreviasVigentes(), _api.listarCompetenciasContracheque()]);
+      final previas = r[0] as Map<String, DateTime>;
+      final competencias = r[1] as List<Map<String, dynamic>>;
+      final porCompetencia = await Future.wait([
+        for (final c in competencias)
+          _api.listarPeriodosContracheque(mes: c['mes'] as int, ano: c['ano'] as int),
+      ]);
       final comPeriodos = <({int mes, int ano, List<Map<String, dynamic>> periodos})>[];
-      for (final c in competencias) {
-        final mes = c['mes'] as int;
-        final ano = c['ano'] as int;
-        final periodos = await _api.listarPeriodosContracheque(mes: mes, ano: ano);
-        if (periodos.isNotEmpty) {
-          comPeriodos.add((mes: mes, ano: ano, periodos: periodos));
+      for (var i = 0; i < competencias.length; i++) {
+        if (porCompetencia[i].isNotEmpty) {
+          comPeriodos.add((mes: competencias[i]['mes'] as int, ano: competencias[i]['ano'] as int, periodos: porCompetencia[i]));
         }
       }
       if (!mounted) return;
       setState(() {
         _competencias = comPeriodos;
+        _previas = previas;
         // Se o periodo escolhido deixou de existir, volta para "todos".
         if (_filtroPeriodo != null && !_periodosPresentes.contains(_filtroPeriodo)) {
           _filtroPeriodo = null;
@@ -172,6 +179,7 @@ class _ContrachequeScreenState extends State<ContrachequeScreen> {
               ano: ano,
               periodo: periodo,
               nomePeriodo: nome,
+              previaAte: _previas['$ano-$mes'],
             ),
           ),
         ),
@@ -193,8 +201,22 @@ class _ContrachequeScreenState extends State<ContrachequeScreen> {
             ),
             const SizedBox(width: 14),
             Expanded(
-              child: Text(nome,
-                  style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
+              child: Row(children: [
+                Flexible(
+                  child: Text(nome,
+                      style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
+                ),
+                if (_previas.containsKey('$ano-$mes'))
+                  Container(
+                    margin: const EdgeInsets.only(left: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                        color: const Color(0xFFFEF3C7), borderRadius: BorderRadius.circular(20)),
+                    child: Text('PRÉVIA',
+                        style: GoogleFonts.poppins(
+                            fontSize: 10.5, fontWeight: FontWeight.w800, color: const Color(0xFF92400E))),
+                  ),
+              ]),
             ),
             const Icon(Icons.chevron_right_rounded, color: AppColors.cinzaTexto),
           ]),
@@ -210,6 +232,8 @@ class ContrachequeDetalheScreen extends StatefulWidget {
   final int ano;
   final int periodo;
   final String nomePeriodo;
+  /// Preenchido quando o mês é só prévia (data limite de visualização).
+  final DateTime? previaAte;
 
   const ContrachequeDetalheScreen({
     super.key,
@@ -217,6 +241,7 @@ class ContrachequeDetalheScreen extends StatefulWidget {
     required this.ano,
     required this.periodo,
     required this.nomePeriodo,
+    this.previaAte,
   });
 
   @override
@@ -279,6 +304,7 @@ class _ContrachequeDetalheScreenState extends State<ContrachequeDetalheScreen> {
         ano: widget.ano,
         matricula: colab.matricula,
         colab: colab,
+        previa: widget.previaAte != null,
       );
     } catch (e) {
       if (mounted) {
@@ -297,7 +323,7 @@ class _ContrachequeDetalheScreenState extends State<ContrachequeDetalheScreen> {
       appBar: AppBar(
         backgroundColor: _corContracheque,
         foregroundColor: Colors.white,
-        title: Text(widget.nomePeriodo,
+        title: Text(widget.previaAte == null ? widget.nomePeriodo : '${widget.nomePeriodo} · PRÉVIA',
             style: GoogleFonts.poppins(
                 fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white)),
         centerTitle: false,
@@ -329,7 +355,37 @@ class _ContrachequeDetalheScreenState extends State<ContrachequeDetalheScreen> {
                     ),
                   ),
                 )
-              : _buildFolha(),
+              : (widget.previaAte == null
+                  ? _buildFolha()
+                  : Column(children: [
+                      Container(
+                        width: double.infinity,
+                        color: const Color(0xFFFEF3C7),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        child: Text(
+                            'PRÉVIA: valores sujeitos a alteração até a liberação oficial. Disponível até '
+                            '${widget.previaAte!.day.toString().padLeft(2, '0')}/${widget.previaAte!.month.toString().padLeft(2, '0')}.',
+                            style: GoogleFonts.poppins(
+                                fontSize: 12, fontWeight: FontWeight.w600, color: const Color(0xFF92400E))),
+                      ),
+                      Expanded(
+                        child: Stack(children: [
+                          _buildFolha(),
+                          IgnorePointer(
+                            child: Center(
+                              child: Transform.rotate(
+                                angle: -0.5,
+                                child: Text('PRÉVIA',
+                                    style: GoogleFonts.poppins(
+                                        fontSize: 90,
+                                        fontWeight: FontWeight.w900,
+                                        color: Colors.black.withOpacity(0.07))),
+                              ),
+                            ),
+                          ),
+                        ]),
+                      ),
+                    ])),
     );
   }
 
@@ -516,7 +572,7 @@ class _ContrachequeDetalheScreenState extends State<ContrachequeDetalheScreen> {
     final itens = <(String, double)>[
       ('Base para FGTS', ((resumo['base_fgts'] ?? 0) as num).toDouble()),
       ('FGTS do mês', ((resumo['fgts_mes'] ?? 0) as num).toDouble()),
-      ('Base de cálculo IRRF', ((resumo['base_irrf'] ?? 0) as num).toDouble()),
+      ('Base de cálculo IRRF (bruta)', ((resumo['base_irrf'] ?? 0) as num).toDouble()),
       ('Salário de contribuição INSS', ((resumo['base_inss'] ?? 0) as num).toDouble()),
       if (pensao > 0) ('Pensão alimentícia', pensao),
     ];

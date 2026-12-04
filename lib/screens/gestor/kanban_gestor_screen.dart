@@ -107,7 +107,7 @@ class _KanbanGestorScreenState extends State<KanbanGestorScreen> {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    widget.vaga.titulo,
+                                    'Vaga Nº ${widget.vaga.id} · ${widget.vaga.titulo}',
                                     style: GoogleFonts.poppins(
                                       color: Colors.white,
                                       fontSize: 18,
@@ -149,6 +149,24 @@ class _KanbanGestorScreenState extends State<KanbanGestorScreen> {
                                 fontSize: 12,
                               ),
                             ),
+                            if (widget.vaga.colaboradorSubstituidoId != null)
+                              FutureBuilder<Map<String, dynamic>?>(
+                                future: _api.buscarColaboradorSubstituidoDaVaga(
+                                    widget.vaga.colaboradorSubstituidoId!),
+                                builder: (_, s) {
+                                  final m = s.data;
+                                  if (m == null) return const SizedBox.shrink();
+                                  final cargo = m['cargo'] as String?;
+                                  return Text(
+                                    'Substituição de: ${m['nome']}${cargo != null && cargo.isNotEmpty ? ' · $cargo' : ''}',
+                                    style: GoogleFonts.poppins(
+                                      color: Colors.white.withOpacity(0.9),
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  );
+                                },
+                              ),
                           ],
                         ),
                       ),

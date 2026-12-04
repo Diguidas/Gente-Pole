@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:gentepole/core/telas_config.dart';
 import 'package:gentepole/screens/lojinha/lojinha_home_screen.dart';
+import 'package:gentepole/screens/bazar/bazar_sustentavel_screen.dart';
 import 'package:gentepole/screens/cardapio/cardapio_screen.dart';
 import 'package:gentepole/screens/reserva_salas/reserva_salas_screen.dart';
 import 'package:gentepole/screens/ouvidoria/ouvidoria_screen.dart';
@@ -12,11 +14,13 @@ import '../core/app_theme.dart';
 import '../services/api_service.dart';
 import 'gestor/gestor_screen.dart';
 import 'performance/performance_colab_screen.dart';
+import 'treinamento/treinamento_screen.dart';
 import 'gamificacao/gamificacao_screen.dart';
 import 'integracao/integracao_screen.dart';
 import 'documentos/documentos_institucionais_screen.dart';
 import 'manual_uso/manual_uso_screen.dart';
 import 'contracheque/contracheque_screen.dart';
+import 'atestado/atestado_colab_screen.dart';
 import 'acesso_rapido/acesso_rapido_screen.dart';
 import 'ti/chamados_ti_screen.dart';
 import 'locomocao/locomocao_screen.dart';
@@ -26,7 +30,12 @@ import 'cadastro/atualizacao_cadastral_screen.dart';
 import '../widgets/cracha_virtual_dialog.dart';
 
 class ServicosScreen extends StatefulWidget {
-  const ServicosScreen({super.key});
+  /// [modoBusca]: usado pela busca de telas da Home — sem cabeçalho, mostra só os serviços que combinam com [filtro]
+  /// (as mesmas regras de acesso da tela de Serviços). [aoCalcular] devolve quantos serviços combinaram.
+  final String? filtro;
+  final bool modoBusca;
+  final void Function(int acertos)? aoCalcular;
+  const ServicosScreen({super.key, this.filtro, this.modoBusca = false, this.aoCalcular});
 
   @override
   State<ServicosScreen> createState() => _ServicosScreenState();
@@ -37,17 +46,31 @@ class _ServicosScreenState extends State<ServicosScreen> {
   bool _ehGestor = false;
   bool _liderAutorizado = false;
   bool _ehRequisitanteVaga = false;
+  Set<String> _telasGestorLiberadas = {};
   bool _ehIntegracao = false;
   bool _polecoinAtivo = true;
   bool _contrachequeAtivo = true;
+  bool _atestadoAtivo = false;
   bool _massoterapiaDisponivel = false;
   bool _nutricaoDisponivel = false;
   bool _loadingPerfis = true;
+
+  void _aoMudarTelasConfig() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    TelasConfig.instance.removeListener(_aoMudarTelasConfig);
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
     _verificarPerfis();
+    TelasConfig.instance.addListener(_aoMudarTelasConfig);
+    TelasConfig.instance.carregar();
     // Lojinha: aquece a consulta lenta do SAP ao abrir Serviços (e não no
     // login), para a Lojinha abrir mais rápido só para quem está perto dela.
     ApiService().precarregarLojinha().catchError((_) {});
@@ -64,10 +87,15 @@ class _ServicosScreenState extends State<ServicosScreen> {
       _api.filialTemNutricaoConfigurada(filial),
       _api.folhaContrachequeAtiva(),
       _api.verificarSeEhRequisitanteDeVaga(),
+      _api.atestadoAtivo(),
     ]);
     Set<String> bloqueadas = {};
     try {
       bloqueadas = await _api.listarFuncionalidadesGestorBloqueadas();
+    } catch (_) {}
+    Set<String> telasLiberadas = {};
+    try {
+      telasLiberadas = await _api.telasGestorLiberadas();
     } catch (_) {}
     if (mounted) {
       setState(() {
@@ -78,6 +106,10 @@ class _ServicosScreenState extends State<ServicosScreen> {
         _massoterapiaDisponivel = resultados[4];
         _nutricaoDisponivel = resultados[5];
         _contrachequeAtivo = resultados[6];
+        _atestadoAtivo = resultados[8];
+        // Telas liberadas por pessoa (Performance > Liberação de gestor): abrem Gestão de Equipe
+        // mesmo para quem não lidera ninguém.
+        _telasGestorLiberadas = telasLiberadas.where((t) => !bloqueadas.contains(t)).toSet();
         // Requisitante puro com Vagas bloqueada não tem nada pra ver em
         // Gestão de Equipe (no web a área inteira some).
         _ehRequisitanteVaga =
@@ -93,9 +125,14 @@ class _ServicosScreenState extends State<ServicosScreen> {
 
   @override
   Widget build(BuildContext context) {
+    _acertos = 0;
+    if (widget.modoBusca && widget.aoCalcular != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => widget.aoCalcular?.call(_acertos));
+    }
     return Scaffold(
       body: Stack(
         children: [
+          if (!widget.modoBusca)
           ClipRRect(
             borderRadius: const BorderRadius.vertical(
               bottom: Radius.circular(28),
@@ -112,6 +149,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // ── Header ──────────────────────────────────────────────────
+                if (!widget.modoBusca)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 24,
@@ -187,12 +225,14 @@ class _ServicosScreenState extends State<ServicosScreen> {
                           // regra do painel web: requisitante nunca ganha as
                           // demais telas de gestor).
                           if (!_loadingPerfis &&
-                              ((_ehGestor && _liderAutorizado) || _ehRequisitanteVaga)) ...[
+                              ((_ehGestor && _liderAutorizado) ||
+                                  _ehRequisitanteVaga ||
+                                  _telasGestorLiberadas.isNotEmpty)) ...[
                             _sectionLabel(
                               'Gestão de Equipe',
                               AppColors.laranja,
                             ),
-                            const SizedBox(height: 10),
+                            _gap(10),
                             _botaoServico(
                               context,
                               icone: Icons.work_outline_rounded,
@@ -206,11 +246,12 @@ class _ServicosScreenState extends State<ServicosScreen> {
                                 MaterialPageRoute(
                                   builder: (_) => GestorScreen(
                                     apenasVagas: !(_ehGestor && _liderAutorizado),
+                                    telasLiberadas: _telasGestorLiberadas,
                                   ),
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 24),
+                            _gap(24),
                           ],
 
                           // ── Integração ────────────────────────────────────
@@ -219,7 +260,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               'Integração',
                               const Color(0xFF6366F1),
                             ),
-                            const SizedBox(height: 10),
+                            _gap(10),
                             _botaoServico(
                               context,
                               icone: Icons.people_alt_outlined,
@@ -234,7 +275,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 24),
+                            _gap(24),
                           ],
 
                           // ── Serviços para Colaboradores ───────────────────
@@ -243,7 +284,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               'Serviços para Colaboradores',
                               AppColors.cinzaTexto,
                             ),
-                          const SizedBox(height: 16),
+                          _gap(16),
 
                           _botaoServico(
                             context,
@@ -259,7 +300,23 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
+                          _botaoServico(
+                            context,
+                            icone: Icons.recycling_outlined,
+                            titulo: 'Bazar Sustentável',
+                            subtitulo: 'Dê nova vida a produtos e peças',
+                            cor: const Color(0xFF16A34A),
+                            emBreve: false,
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const BazarSustentavelScreen(),
+                              ),
+                            ),
+                          ),
+                          _gap(14),
+
 
                           _botaoServico(
                             context,
@@ -275,7 +332,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
 
                           _botaoServico(
                             context,
@@ -291,7 +348,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
 
                           _botaoServico(
                             context,
@@ -307,7 +364,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
 
                           if (!_loadingPerfis && _polecoinAtivo) ...[
                             _botaoServico(
@@ -324,7 +381,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 14),
+                            _gap(14),
                           ],
 
                           _botaoServico(
@@ -341,7 +398,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
 
                           _botaoServico(
                             context,
@@ -357,7 +414,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
 
                           // ── Cardápio ──────────────────────────────────────
                           _botaoServico(
@@ -369,7 +426,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                             emBreve: false,
                             onTap: _abrirCardapio,
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
 
                           // ── Reserva de Salas ──────────────────────────────
                           _botaoServico(
@@ -384,9 +441,9 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               MaterialPageRoute(builder: (_) => const ReservaSalasScreen()),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
 
-                          const SizedBox(height: 28),
+                          _gap(28),
 
                           // ── Bem na Pole ───────────────────────────────────
                           _botaoServico(
@@ -407,14 +464,14 @@ class _ServicosScreenState extends State<ServicosScreen> {
                             ),
                           ),
 
-                          const SizedBox(height: 28),
+                          _gap(28),
 
                           // ── Eu Crio Oportunidades ─────────────────────────
                           _sectionLabel(
                             'Eu Crio Oportunidades',
                             const Color(0xFF10B981),
                           ),
-                          const SizedBox(height: 10),
+                          _gap(10),
 
                           _botaoServico(
                             context,
@@ -433,14 +490,14 @@ class _ServicosScreenState extends State<ServicosScreen> {
                             ),
                           ),
 
-                          const SizedBox(height: 28),
+                          _gap(28),
 
                           // ── Canal de Comunicação ──────────────────────────
                           _sectionLabel(
                             'Canal de Comunicação',
                             const Color(0xFF64748B),
                           ),
-                          const SizedBox(height: 10),
+                          _gap(10),
 
                           _botaoServico(
                             context,
@@ -457,7 +514,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                             ),
                           ),
 
-                          const SizedBox(height: 28),
+                          _gap(28),
 
                           // ── Meu Desenvolvimento ───────────────────────────
                           // Os 4 itens aparecem sempre — cada tela de destino
@@ -467,7 +524,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                             'Meu Desenvolvimento',
                             const Color(0xFF6366F1),
                           ),
-                          const SizedBox(height: 10),
+                          _gap(10),
 
                           _botaoServico(
                             context,
@@ -484,11 +541,24 @@ class _ServicosScreenState extends State<ServicosScreen> {
                                       const PerformanceColabScreen()),
                             ),
                           ),
-                          const SizedBox(height: 28),
+                          _gap(10),
+                          _botaoServico(
+                            context,
+                            icone: Icons.school_outlined,
+                            titulo: 'Treinamento & Desenvolvimento',
+                            subtitulo: 'UniPole: solicite seu acesso e estude',
+                            cor: const Color(0xFFEA580C),
+                            emBreve: false,
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const TreinamentoScreen()),
+                            ),
+                          ),
+                          _gap(28),
 
                           // ── Solicitações ──────────────────────────────────
                           _sectionLabel('Solicitações', const Color(0xFF7C3AED)),
-                          const SizedBox(height: 10),
+                          _gap(10),
 
                           _botaoServico(
                             context,
@@ -503,11 +573,11 @@ class _ServicosScreenState extends State<ServicosScreen> {
                             ),
                           ),
 
-                          const SizedBox(height: 28),
+                          _gap(28),
 
                           // ── Chamados de TI ────────────────────────────────
                           _sectionLabel('Suporte de TI', const Color(0xFFE64A19)),
-                          const SizedBox(height: 10),
+                          _gap(10),
 
                           _botaoServico(
                             context,
@@ -522,12 +592,12 @@ class _ServicosScreenState extends State<ServicosScreen> {
                             ),
                           ),
 
-                          const SizedBox(height: 28),
+                          _gap(28),
 
                           if (!_loadingPerfis && _contrachequeAtivo) ...[
-                            // ── Financeiro ───────────────────────────────
-                            _sectionLabel('Financeiro', const Color(0xFF0F766E)),
-                            const SizedBox(height: 10),
+                            // ── Departamento Pessoal ───────────────────────────────
+                            _sectionLabel('Departamento Pessoal', const Color(0xFF0F766E)),
+                            _gap(10),
 
                             _botaoServico(
                               context,
@@ -543,12 +613,28 @@ class _ServicosScreenState extends State<ServicosScreen> {
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 28),
+                            _gap(28),
                           ],
 
                           // ── Meu Cadastro ──────────────────────────────────
                           _sectionLabel('Meu Cadastro', const Color(0xFF0369A1)),
-                          const SizedBox(height: 10),
+                          _gap(10),
+
+                          if (!_loadingPerfis && _atestadoAtivo) ...[
+                            _botaoServico(
+                              context,
+                              icone: Icons.medical_services_outlined,
+                              titulo: 'Atestado',
+                              subtitulo: 'Envie seu atestado médico',
+                              cor: const Color(0xFF0D9488),
+                              emBreve: false,
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => const AtestadoColabScreen()),
+                              ),
+                            ),
+                            _gap(14),
+                          ],
 
                           _botaoServico(
                             context,
@@ -564,7 +650,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
 
                           _botaoServico(
                             context,
@@ -580,11 +666,11 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               }
                             },
                           ),
-                          const SizedBox(height: 28),
+                          _gap(28),
 
                           // ── Utilitários ───────────────────────────────────
                           _sectionLabel('Utilitários', AppColors.laranja),
-                          const SizedBox(height: 10),
+                          _gap(10),
 
                           _botaoServico(
                             context,
@@ -600,7 +686,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
 
                           _botaoServico(
                             context,
@@ -616,7 +702,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                               ),
                             ),
                           ),
-                          const SizedBox(height: 14),
+                          _gap(14),
 
                           _botaoServico(
                             context,
@@ -633,7 +719,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                             ),
                           ),
 
-                          const SizedBox(height: 20),
+                          _gap(20),
                         ],
                       ),
                     ),
@@ -647,7 +733,51 @@ class _ServicosScreenState extends State<ServicosScreen> {
     );
   }
 
+  int _acertos = 0;
+
+  String _norm(String t) => t
+      .toLowerCase()
+      .replaceAll(RegExp('[áàâãä]'), 'a')
+      .replaceAll(RegExp('[éèêë]'), 'e')
+      .replaceAll(RegExp('[íìîï]'), 'i')
+      .replaceAll(RegExp('[óòôõö]'), 'o')
+      .replaceAll(RegExp('[úùûü]'), 'u')
+      .replaceAll('ç', 'c');
+
+  bool get _filtroAtivo => widget.modoBusca;
+
+  /// Em modo busca só entra o serviço cujo título/subtítulo tem todas as palavras digitadas.
+  bool _combina(String titulo, String subtitulo) {
+    if (!widget.modoBusca) return true;
+    final palavras = _norm(widget.filtro ?? '').split(RegExp(r'\s+')).where((p) => p.isNotEmpty);
+    if (palavras.isEmpty) return false;
+    final alvo = _norm('$titulo $subtitulo');
+    return palavras.every(alvo.contains);
+  }
+
+  Widget _gap(double h) => widget.modoBusca ? const SizedBox.shrink() : SizedBox(height: h);
+
+  Widget _botaoServico(
+    BuildContext context, {
+    required IconData icone,
+    required String titulo,
+    required String subtitulo,
+    required Color cor,
+    required bool emBreve,
+    required VoidCallback? onTap,
+  }) {
+    if (!_combina(titulo, subtitulo)) return const SizedBox.shrink();
+    // Desligado pelo admin (Plataforma > Telas e módulos).
+    final chaveTela = chaveTelaPorTitulo[titulo];
+    if (chaveTela != null && TelasConfig.instance.desligada(chaveTela)) return const SizedBox.shrink();
+    if (widget.modoBusca) _acertos++;
+    final b = _botaoServicoBase(context,
+        icone: icone, titulo: titulo, subtitulo: subtitulo, cor: cor, emBreve: emBreve, onTap: onTap);
+    return widget.modoBusca ? Padding(padding: const EdgeInsets.only(bottom: 10), child: b) : b;
+  }
+
   Widget _sectionLabel(String label, Color cor) {
+    if (_filtroAtivo) return const SizedBox.shrink();
     return Text(
       label,
       style: AppTextStyles.corpoMenor.copyWith(
@@ -658,7 +788,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
     );
   }
 
-  Widget _botaoServico(
+  Widget _botaoServicoBase(
     BuildContext context, {
     required IconData icone,
     required String titulo,

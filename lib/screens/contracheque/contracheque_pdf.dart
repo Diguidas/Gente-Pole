@@ -34,6 +34,7 @@ Future<void> compartilharContrachequePdf({
   required int ano,
   required String matricula,
   ColaboradorModel? colab,
+  bool previa = false,
 }) async {
   const cinza = PdfColor.fromInt(0xFF666666);
   const borda = PdfColor.fromInt(0xFF222222);
@@ -113,8 +114,26 @@ Future<void> compartilharContrachequePdf({
 
   doc.addPage(
     pw.MultiPage(
-      pageFormat: PdfPageFormat.a4,
-      margin: const pw.EdgeInsets.all(28),
+      pageTheme: pw.PageTheme(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(28),
+        // Prévia: marca d'água grande na diagonal em todas as páginas.
+        buildBackground: previa
+            ? (_) => pw.FullPage(
+                  ignoreMargins: true,
+                  child: pw.Center(
+                    child: pw.Transform.rotate(
+                      angle: 0.6,
+                      child: pw.Opacity(
+                        opacity: 0.14,
+                        child: pw.Text('PREVIA',
+                            style: pw.TextStyle(fontSize: 130, fontWeight: pw.FontWeight.bold, color: PdfColors.grey700)),
+                      ),
+                    ),
+                  ),
+                )
+            : null,
+      ),
       build: (_) => [
         pw.Container(
           decoration: pw.BoxDecoration(border: pw.Border.all(color: borda)),
@@ -123,9 +142,10 @@ Future<void> compartilharContrachequePdf({
             if (logo != null) pw.SizedBox(height: 40, child: pw.Image(logo)),
             pw.SizedBox(width: 10),
             pw.Text(
-                nomePeriodo == 'Folha Mensal'
-                    ? 'DEMONSTRATIVO DE PAGAMENTO MENSAL'
-                    : 'DEMONSTRATIVO DE PAGAMENTO - ${nomePeriodo.toUpperCase()}',
+                (nomePeriodo == 'Folha Mensal'
+                        ? 'DEMONSTRATIVO DE PAGAMENTO MENSAL'
+                        : 'DEMONSTRATIVO DE PAGAMENTO - ${nomePeriodo.toUpperCase()}') +
+                    (previa ? ' - PRÉVIA' : ''),
                 style: const pw.TextStyle(fontSize: 11)),
           ]),
         ),
@@ -199,7 +219,7 @@ Future<void> compartilharContrachequePdf({
             ]),
             pw.Divider(height: 0, color: borda, thickness: 0.6),
             pw.Row(children: [
-              if (resumo != null) celulaTotal('Base Cálc. IRRF', formatarValorFolha((resumo['base_irrf'] ?? 0) as num)),
+              if (resumo != null) celulaTotal('Base Cálc. IRRF (bruta)', formatarValorFolha((resumo['base_irrf'] ?? 0) as num)),
               if (resumo != null) celulaTotal('Pensão Alimentícia', formatarValorFolha(pensao)),
               celulaTotal('Total de Descontos', formatarValorFolha(totalDescontos)),
             ]),

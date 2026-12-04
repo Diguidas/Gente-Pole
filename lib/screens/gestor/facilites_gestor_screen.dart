@@ -79,7 +79,7 @@ class _FacilitesGestorScreenState extends State<FacilitesGestorScreen> {
     final enviado = await showDialog<bool>(
       context: context,
       builder: (_) => switch (tipo) {
-        'uber' => DialogUber(gestor: gestor, equipe: _equipe, api: _api),
+        'uber' => DialogUber(gestor: gestor, equipe: [gestor, ..._equipe.where((c) => c.id != gestor.id)], api: _api),
         'moveis_administrativos' =>
           DialogMoveisAdministrativos(gestor: gestor, equipe: _equipe, api: _api),
         _ => DialogRota(colab: gestor, api: _api, comoGestor: true),
@@ -102,7 +102,7 @@ class _FacilitesGestorScreenState extends State<FacilitesGestorScreen> {
     final enviado = await showDialog<bool>(
       context: context,
       builder: (_) => DialogUber(
-          gestor: gestor, equipe: _equipe, api: _api, rotaOrigem: rota),
+          gestor: gestor, equipe: [gestor, ..._equipe.where((c) => c.id != gestor.id)], api: _api, rotaOrigem: rota),
     );
     if (enviado == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
@@ -288,13 +288,12 @@ class _FacilitesGestorScreenState extends State<FacilitesGestorScreen> {
                             padding: const EdgeInsets.all(20),
                             children: [
                               Text(
-                                  'Solicite Uber, Móveis Administrativos, Rota diária e alteração de layout de sala.',
+                                  'Solicite Móveis Administrativos, Rota diária e alteração de layout de sala.',
                                   style: GoogleFonts.poppins(
                                       fontSize: 12.5,
                                       color: AppColors.cinzaTexto)),
                               const SizedBox(height: 16),
                               Wrap(spacing: 14, runSpacing: 14, children: [
-                                _botaoNovo('uber', Icons.local_taxi_outlined),
                                 _botaoNovo('moveis_administrativos',
                                     Icons.chair_outlined),
                                 _botaoNovo('rota', Icons.two_wheeler_outlined),

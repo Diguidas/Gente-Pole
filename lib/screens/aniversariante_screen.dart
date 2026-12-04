@@ -125,10 +125,17 @@ class _AniversariantesScreenState extends State<AniversariantesScreen>
                       fontWeight: FontWeight.w600,
                     ),
                     unselectedLabelStyle: AppTextStyles.corpoBranco,
-                    labelColor: Colors.white,
-                    unselectedLabelColor: const Color(0x8CFFFFFF),
-                    indicatorColor: Colors.white,
-                    indicatorWeight: 3,
+                    // Aba ativa = pílula branca com texto magenta; a inativa fica
+                    // em branco pleno com fundo translúcido, bem visível no banner.
+                    labelColor: AppColors.magenta,
+                    unselectedLabelColor: Colors.white,
+                    dividerColor: Colors.transparent,
+                    indicatorSize: TabBarIndicatorSize.tab,
+                    indicatorPadding: const EdgeInsets.symmetric(vertical: 4),
+                    indicator: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
                     tabs: const [
                       Tab(text: 'Aniversariantes'),
                       Tab(text: 'Mensagens'),

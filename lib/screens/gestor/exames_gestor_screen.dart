@@ -82,6 +82,65 @@ class _ExamesGestorScreenState extends State<ExamesGestorScreen> {
     }
   }
 
+  Future<void> _negar(int exameId) async {
+    final ctrl = TextEditingController();
+    final motivo = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Negar esta data?',
+            style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 15)),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('O SESMT é avisado e remarca outra data. O colaborador não é avisado agora.',
+              style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
+          const SizedBox(height: 10),
+          TextField(
+            controller: ctrl,
+            autofocus: true,
+            maxLines: 3,
+            maxLength: 300,
+            style: GoogleFonts.poppins(fontSize: 13),
+            decoration: InputDecoration(
+              labelText: 'Motivo (ajuda o SESMT a escolher outra data)',
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Voltar')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red, foregroundColor: Colors.white),
+            child: const Text('Negar data'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (motivo == null) return;
+    setState(() => _confirmando.add(exameId));
+    try {
+      await _api.negarExame(exameId, motivo);
+      if (!mounted) return;
+      setState(() {
+        _exames.removeWhere((e) => e['id'] == exameId);
+        _confirmando.remove(exameId);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Data negada. O SESMT foi avisado para remarcar.', style: GoogleFonts.poppins()),
+        backgroundColor: const Color(0xFF16A34A),
+        behavior: SnackBarBehavior.floating,
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _confirmando.remove(exameId));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Erro ao negar: $e', style: GoogleFonts.poppins()),
+        backgroundColor: AppColors.magenta,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
   String _formatarData(String? iso) {
     if (iso == null) return '—';
     try {
@@ -201,8 +260,25 @@ class _ExamesGestorScreenState extends State<ExamesGestorScreen> {
                                     _chip(clinica, const Color(0xFF0EA5E9)),
                                 ]),
                                 const SizedBox(height: 14),
-                                SizedBox(
-                                  width: double.infinity,
+                                Row(children: [
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: confirmando ? null : () => _negar(e['id'] as int),
+                                    icon: const Icon(Icons.close, size: 16, color: Colors.red),
+                                    label: Text('Negar',
+                                        style: GoogleFonts.poppins(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.red)),
+                                    style: OutlinedButton.styleFrom(
+                                      side: const BorderSide(color: Colors.red),
+                                      shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
                                   child: ElevatedButton.icon(
                                     onPressed: confirmando
                                         ? null
@@ -228,6 +304,7 @@ class _ExamesGestorScreenState extends State<ExamesGestorScreen> {
                                     ),
                                   ),
                                 ),
+                                ]),
                               ],
                             ),
                           );

@@ -728,11 +728,6 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                 _buildBotaoAgendar(),
                 const SizedBox(height: 28),
               ],
-
-              // Lista de quem agendou no dia
-              _buildSectionLabel('Quem vai neste dia'),
-              const SizedBox(height: 10),
-              _buildListaAgendados(),
             ],
           ],
         ),
@@ -1456,7 +1451,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                       children: [
                         Flexible(
                           child: Text(
-                            a.nomeColaborador,
+                            souEu ? a.nomeColaborador : '',
                             style: GoogleFonts.poppins(
                               fontWeight: FontWeight.w600,
                               fontSize: 14,
@@ -1518,7 +1513,7 @@ class _MassoterapiaScreenState extends State<MassoterapiaScreen> {
                       children: [
                         Flexible(
                           child: Text(
-                            a.setor,
+                            souEu ? a.setor : '',
                             style: GoogleFonts.poppins(
                               fontSize: 12,
                               color: Colors.grey.shade500,
