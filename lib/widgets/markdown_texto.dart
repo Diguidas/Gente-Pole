@@ -9,7 +9,11 @@ class MarkdownTexto extends StatelessWidget {
   final String texto;
   final TextStyle? style;
 
-  const MarkdownTexto(this.texto, {super.key, this.style});
+  /// Com [italicoCinza], o itálico também fica cinza (orientações do modelo de feedback, para
+  /// diferenciar do que o gestor escreveu).
+  final bool italicoCinza;
+
+  const MarkdownTexto(this.texto, {super.key, this.style, this.italicoCinza = false});
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +59,8 @@ class MarkdownTexto extends StatelessWidget {
             style: baseStyle.copyWith(fontWeight: FontWeight.w700)));
       } else if (match.group(2) != null) {
         spans.add(TextSpan(
-            text: match.group(2), style: baseStyle.copyWith(fontStyle: FontStyle.italic)));
+            text: match.group(2), style: baseStyle.copyWith(
+                fontStyle: FontStyle.italic, color: italicoCinza ? const Color(0xFF94A3B8) : null)));
       }
       ultimo = match.end;
     }

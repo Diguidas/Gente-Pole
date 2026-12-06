@@ -263,6 +263,10 @@ class _TdSolicitarAcessoScreenState extends State<TdSolicitarAcessoScreen> {
       _aviso('Conte um pouco do que você quer desenvolver.', erro: true);
       return;
     }
+    if (_cpf.replaceAll(RegExp(r'\D'), '').length != 11) {
+      _aviso('Seu CPF não está no cadastro. Fale com o RH para atualizar antes de solicitar.', erro: true);
+      return;
+    }
     final email = _emailCtrl.text.trim();
     final tel = _emailTelSoDigitos(_telefoneCtrl.text);
     if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {

@@ -33,6 +33,7 @@ const Map<String, String> _nomesTipoSolicitacao = {
   'cracha': 'Crachá',
   'incentivo_educacional': 'Incentivo Educacional',
   'moveis_administrativos': 'Móveis Administrativos',
+  'manutencao_predial': 'Manutenção Predial',
   'reembolso_sesmt': 'Reembolso SESMT',
   'rota': 'Rota',
   'swile': 'Swile',
@@ -69,6 +70,7 @@ const Map<String, IconData> _iconeTipoSolicitacao = {
   'swile': Icons.card_giftcard_outlined,
   'adiantamento_13': Icons.payments_outlined,
   'moveis_administrativos': Icons.chair_outlined,
+  'manutencao_predial': Icons.handyman_outlined,
   'reembolso_sesmt': Icons.medical_services_outlined,
 };
 

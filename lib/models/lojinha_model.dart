@@ -225,7 +225,7 @@ class LojinhaFuncionarioModel {
   final double pensao;
   final double emprestimos;
   final double planoSaude;
-  /// Bonificação em aberto (OPEN_SPECIALS): só informativa.
+  /// Bonificação em aberto (OPEN_SPECIALS): soma ao limite disponível.
   final double bonificacao;
   final String bloqueio;
   final String centro;
@@ -251,7 +251,7 @@ class LojinhaFuncionarioModel {
   // O SAP às vezes devolve a string "false" para "sem bloqueio".
   bool get bloqueado =>
       bloqueio.trim().isNotEmpty && bloqueio.trim().toLowerCase() != 'false';
-  double get limiteUsado => limiteTotal - limiteDisp;
+  double get limiteUsado => (limiteTotal - limiteDisp).clamp(0.0, double.infinity);
   double get percentualUsado =>
       limiteTotal > 0 ? (limiteUsado / limiteTotal).clamp(0.0, 1.0) : 0.0;
 
@@ -273,7 +273,7 @@ class LojinhaFuncionarioModel {
       pensao:      _parseDouble(j['PENSAO']),
       emprestimos: _parseDouble(j['EMPRESTIMOS']),
       planoSaude:  _parseDouble(j['PLANOSSAUDE']),
-      bonificacao: _parseDouble(j['BONIFICACAO']),
+      bonificacao: _parseDouble(j['BONIFICACAO']).abs(),
       bloqueio:   (j['BLOQUEIO'] as String? ?? '').trim(),
       centro:      (j['CENTRO']   as String? ?? '').trim(),
       mensagem:    (j['MENSAGEM'] as String? ?? '').trim(),

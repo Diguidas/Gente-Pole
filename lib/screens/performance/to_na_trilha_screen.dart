@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/app_theme.dart';
 import '../../services/api_service.dart';
 import 'performance_widgets.dart';
+import '../../widgets/markdown_texto.dart';
 
 class ToNaTrilhaScreen extends StatefulWidget {
   const ToNaTrilhaScreen({super.key});
@@ -165,8 +166,7 @@ class _ToNaTrilhaScreenState extends State<ToNaTrilhaScreen> {
         if (_descricao.isNotEmpty) ...[
           SizedBox(
             width: double.infinity,
-            child: Text(_descricao,
-                textAlign: TextAlign.center,
+            child: MarkdownTexto(_descricao,
                 style: GoogleFonts.poppins(
                     fontSize: 13, color: AppColors.cinzaTexto, height: 1.5)),
           ),

@@ -411,6 +411,26 @@ class _DialogReservaState extends State<_DialogReserva> {
     });
   }
 
+  Future<void> _escolherDia() async {
+    final hoje = DateTime.now();
+    final hojeSemHora = DateTime(hoje.year, hoje.month, hoje.day);
+    final atual = DateTime(_data.year, _data.month, _data.day);
+    final d = await showDatePicker(
+      context: context,
+      initialDate: atual.isBefore(hojeSemHora) ? hojeSemHora : atual,
+      firstDate: hojeSemHora,
+      lastDate: hojeSemHora.add(const Duration(days: 365)),
+      helpText: 'Escolha o dia da reserva',
+    );
+    if (d == null || !mounted) return;
+    setState(() {
+      _data = d;
+      _slotInicio = null;
+      _slotFim = null;
+    });
+    _carregarAgenda();
+  }
+
   void _mudarDia(int deltaDias) {
     final novaData = _data.add(Duration(days: deltaDias));
     final hoje = DateTime.now();
@@ -691,8 +711,19 @@ class _DialogReservaState extends State<_DialogReserva> {
           onPressed: podeVoltarDia ? () => _mudarDia(-1) : null,
           icon: const Icon(Icons.chevron_left_rounded),
         ),
-        Text('${dataSemHora.day.toString().padLeft(2, '0')} de ${meses[dataSemHora.month - 1]}',
-            style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.dark)),
+        InkWell(
+          onTap: _escolherDia,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.calendar_month_outlined, size: 18, color: AppColors.dark),
+              const SizedBox(width: 6),
+              Text('${dataSemHora.day.toString().padLeft(2, '0')} de ${meses[dataSemHora.month - 1]} de ${dataSemHora.year}',
+                  style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w600, color: AppColors.dark)),
+            ]),
+          ),
+        ),
         IconButton(
           onPressed: () => _mudarDia(1),
           icon: const Icon(Icons.chevron_right_rounded),

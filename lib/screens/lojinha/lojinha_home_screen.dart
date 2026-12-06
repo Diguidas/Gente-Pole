@@ -720,8 +720,8 @@ class _LojinhaHomeScreenState extends State<LojinhaHomeScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                      'Você tem bonificação em aberto: ${_moeda(d.bonificacao)}. '
-                      'Ela ajuda a liberar crédito para suas compras.',
+                      'Você tem ${_moeda(d.bonificacao)} de bonificação! '
+                      'Esse valor já está somado ao seu limite disponível.',
                       style: GoogleFonts.poppins(
                           fontSize: 11, color: const Color(0xFF166534))),
                 ),

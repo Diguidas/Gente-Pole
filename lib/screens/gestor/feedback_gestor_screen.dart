@@ -195,14 +195,14 @@ class _FeedbackGestorScreenState extends State<FeedbackGestorScreen> {
                                   const SizedBox(height: 24),
                                 ],
 
-                                Text('Feedbacks que você deu (${_dados.length})',
+                                Text('Colaboradores com feedback (${_grupos().length})',
                                     style: AppTextStyles.labelSecao),
                                 const SizedBox(height: 10),
                                 if (_dados.isEmpty)
-                                  Text('Você ainda não deu feedback pra ninguém da equipe.',
+                                  Text('Você ainda não deu feedback pra ninguém da equipe. Toque no nome para ver o histórico.',
                                       style: AppTextStyles.corpoCinza)
                                 else
-                                  ..._dados.map(_cardDado),
+                                  ..._grupos().map(_cardPessoa),
                                 const SizedBox(height: 20),
                               ],
                             ),
@@ -272,33 +272,97 @@ class _FeedbackGestorScreenState extends State<FeedbackGestorScreen> {
     );
   }
 
-  Widget _cardDado(Map<String, dynamic> f) {
-    final colab = _colaboradoresPorId[f['colaborador_id'] as int];
-    final presencial = f['presencial'] as bool?;
-    final itensNotas = (f['itens_notas'] as Map?)?.cast<String, dynamic>() ?? {};
+  // Pessoas que já receberam feedback (a mais recente primeiro); tocar abre o histórico.
+  final Set<int> _abertos = {};
+
+  List<MapEntry<int, List<Map<String, dynamic>>>> _grupos() {
+    final por = <int, List<Map<String, dynamic>>>{};
+    for (final f in _dados) {
+      por.putIfAbsent(f['colaborador_id'] as int, () => []).add(f);
+    }
+    return por.entries.toList(); // _dados já vem do mais novo para o mais antigo
+  }
+
+  String _dataHora(dynamic iso) {
+    final d = DateTime.tryParse('${iso ?? ''}')?.toLocal();
+    if (d == null) return '';
+    String p(int n) => n.toString().padLeft(2, '0');
+    return '${p(d.day)}/${p(d.month)}/${d.year} às ${p(d.hour)}:${p(d.minute)}';
+  }
+
+  Widget _cardPessoa(MapEntry<int, List<Map<String, dynamic>>> g) {
+    final colab = _colaboradoresPorId[g.key];
+    final aberto = _abertos.contains(g.key);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
+        border: Border.all(color: aberto ? AppColors.magenta.withOpacity(0.5) : const Color(0xFFE2E8F0)),
       ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => setState(() => aberto ? _abertos.remove(g.key) : _abertos.add(g.key)),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${colab?['nome'] ?? 'Colaborador removido'}',
+                            style: AppTextStyles.corpoMedio
+                                .copyWith(color: AppColors.magenta, fontWeight: FontWeight.w700)),
+                        Text(
+                            '${g.value.length} feedback${g.value.length == 1 ? '' : 's'} · último em ${_dataHora(g.value.first['criado_em'])}',
+                            style: AppTextStyles.corpoMinimo),
+                      ],
+                    ),
+                  ),
+                  Icon(aberto ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                      color: Colors.grey),
+                ],
+              ),
+            ),
+          ),
+          if (aberto)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: Column(children: [for (final f in g.value) _itemHistorico(f)]),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _itemHistorico(Map<String, dynamic> f) {
+    final presencial = f['presencial'] as bool?;
+    final itensNotas = (f['itens_notas'] as Map?)?.cast<String, dynamic>() ?? {};
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(10)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
+              const Icon(Icons.schedule_rounded, size: 14, color: Colors.grey),
+              const SizedBox(width: 4),
               Expanded(
-                child: Text('Para ${colab?['nome'] ?? 'colaborador removido'}',
-                    style: AppTextStyles.corpoMedio
-                        .copyWith(color: AppColors.magenta, fontWeight: FontWeight.w700)),
+                child: Text(_dataHora(f['criado_em']),
+                    style: AppTextStyles.corpoMinimo.copyWith(fontWeight: FontWeight.w600)),
               ),
               if (presencial == true) _Selo(texto: 'Presencial', cor: AppColors.sucesso),
             ],
           ),
           const SizedBox(height: 6),
-          MarkdownTexto(f['texto'] as String? ?? '', style: AppTextStyles.corpoNormal),
+          MarkdownTexto(f['texto'] as String? ?? '', italicoCinza: true, style: AppTextStyles.corpoNormal),
           if (itensNotas.isNotEmpty) ...[
             const SizedBox(height: 8),
             Wrap(

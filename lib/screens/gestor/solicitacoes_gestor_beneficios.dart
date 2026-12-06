@@ -7,6 +7,7 @@ import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
 import '../../widgets/app_bar_gradiente.dart';
 import '../solicitacoes/solicitacoes_screen.dart' show decoracaoCampo;
+import 'pedido_valor_planilha.dart';
 
 /// Porta de `solicitacoes_gestor_beneficios.dart` do gentepole_admin: os 4 cards de valor da
 /// Gestão de Equipe (KPI, Adesão de Benefício Fixo Mensal, Valor Extra, Apontamento de Benefícios
@@ -126,9 +127,91 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
     super.dispose();
   }
 
+  // KPI e Apontamento: colaboradores e valores entram por planilha.
+  List<String> get _colunasPlanilha => _p == TipoPedidoValor.kpi ? ['KPI'] : _camposApontamento;
+  bool get _temPlanilha => _p == TipoPedidoValor.kpi || _p == TipoPedidoValor.apontamento;
+
+  Future<void> _baixarModelo() async {
+    final ok = await salvarModeloPedidoValor(
+      colunasValor: _colunasPlanilha,
+      nomeArquivo: _p == TipoPedidoValor.kpi ? 'modelo_kpi.xlsx' : 'modelo_apontamento_beneficios.xlsx',
+    );
+    if (ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Planilha modelo salva.')));
+    }
+  }
+
+  Future<void> _subirPlanilha() async {
+    final r = await FilePicker.platform
+        .pickFiles(withData: true, type: FileType.custom, allowedExtensions: ['xlsx']);
+    if (!mounted || r == null || r.files.isEmpty || r.files.first.bytes == null) return;
+    final lido = lerPedidoValor(r.files.first.bytes!, _colunasPlanilha);
+    if (lido.erro != null) {
+      setState(() => _erro = lido.erro);
+      return;
+    }
+    final porMat = {for (final c in widget.equipe) chaveMatricula(c.matricula): c};
+    final fora = lido.linhas.keys.where((m) => !porMat.containsKey(m)).length;
+    setState(() {
+      _erro = null;
+      for (final l in _linhas) {
+        l.dispose();
+      }
+      _linhas.clear();
+      _selecionados.clear();
+      for (final e in lido.linhas.entries) {
+        final c = porMat[e.key];
+        if (c == null) continue;
+        final l = _Linha(c);
+        if (_p == TipoPedidoValor.kpi) {
+          l.valor.text = e.value['KPI'] ?? '';
+        } else {
+          for (final k in _camposApontamento) {
+            l.apontamento[k]!.text = e.value[k] ?? '';
+          }
+        }
+        _linhas.add(l);
+        _selecionados.add(c.id);
+      }
+      if (_linhas.isEmpty) {
+        _erro = 'Nenhuma matrícula da planilha é da sua equipe.';
+      } else {
+        _etapaValores = true;
+      }
+    });
+    if (fora > 0 && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$fora matrícula(s) da planilha não são da sua equipe e foram ignoradas.')));
+    }
+  }
+
+  /// KPI e Apontamento: não escolhe colaborador na tela, tudo vem da planilha.
+  Widget _etapaPlanilha() {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _titulo('1. Envie a planilha', 'Baixe o modelo, preencha e suba. Os colaboradores e valores entram sozinhos.'),
+      Wrap(spacing: 8, runSpacing: 6, children: [
+        OutlinedButton.icon(
+            onPressed: _baixarModelo,
+            icon: const Icon(Icons.download_outlined, size: 16),
+            label: const Text('Baixar planilha modelo')),
+        FilledButton.icon(
+            onPressed: _subirPlanilha,
+            icon: const Icon(Icons.upload_file_outlined, size: 16),
+            label: const Text('Subir planilha preenchida')),
+      ]),
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text('Colunas: MATRÍCULA e ${_colunasPlanilha.map((c) => c.toUpperCase()).join(', ')}.',
+            style: GoogleFonts.poppins(fontSize: 11, color: AppColors.cinzaTexto)),
+      ),
+    ]);
+  }
+
   void _continuar() {
     if (_selecionados.isEmpty) {
-      setState(() => _erro = 'Marque ao menos um colaborador.');
+      setState(() => _erro = _temPlanilha
+          ? 'Baixe o modelo, preencha e suba a planilha para continuar.'
+          : 'Marque ao menos um colaborador.');
       return;
     }
     setState(() {
@@ -204,7 +287,7 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
           'Tipo': switch (_p) {
             TipoPedidoValor.kpi => 'KPI',
             TipoPedidoValor.beneficioFixo => l.tipo ?? '',
-            TipoPedidoValor.valorExtra => 'Valor Extra',
+            TipoPedidoValor.valorExtra => l.tipo ?? 'Valor Extra',
             TipoPedidoValor.apontamento => 'Apontamento Mensal',
           },
           'Valor': double.parse(_valorDe(l).toStringAsFixed(2)),
@@ -308,6 +391,7 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
 
   // ── Passo 1 ──────────────────────────────────────────────────────────────
   Widget _etapaEscolha() {
+    if (_temPlanilha) return _etapaPlanilha();
     final q = _buscaCtrl.text.trim().toLowerCase();
     final lista = widget.equipe
         .where((c) => q.isEmpty || c.nome.toLowerCase().contains(q) || c.matricula.contains(q))
@@ -378,7 +462,7 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
         TextButton.icon(
           onPressed: () => setState(() => _etapaValores = false),
           icon: const Icon(Icons.arrow_back, size: 16),
-          label: const Text('Alterar'),
+          label: Text(_temPlanilha ? 'Subir outra planilha' : 'Alterar'),
         ),
       ]),
       if (_p == TipoPedidoValor.beneficioFixo || _p == TipoPedidoValor.apontamento)
@@ -413,7 +497,8 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
 
   Widget _linhaWidget(_Linha l) {
     final c = l.colab;
-    final combustivel = _p == TipoPedidoValor.beneficioFixo && l.tipo == 'Combustível';
+    final combustivel = (_p == TipoPedidoValor.beneficioFixo || _p == TipoPedidoValor.valorExtra) && l.tipo == 'Combustível';
+    final docsOpcionais = _p == TipoPedidoValor.valorExtra;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
@@ -449,11 +534,11 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
           ),
         ]),
         const SizedBox(height: 10),
-        if (_p == TipoPedidoValor.beneficioFixo) ...[
+        if (_p == TipoPedidoValor.beneficioFixo || _p == TipoPedidoValor.valorExtra) ...[
           DropdownButtonFormField<String>(
             value: l.tipo,
             isExpanded: true,
-            decoration: decoracaoCampo(hint: 'Tipo de benefício *'),
+            decoration: decoracaoCampo(hint: _p == TipoPedidoValor.valorExtra ? 'Tipo (opcional)' : 'Tipo de benefício *'),
             items: [for (final t in _tiposFixo) DropdownMenuItem(value: t, child: Text(t))],
             onChanged: (v) => setState(() => l.tipo = v),
           ),
@@ -481,7 +566,7 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
           ),
         if (combustivel) ...[
           const SizedBox(height: 12),
-          Text('Documentos do combustível (obrigatórios)',
+          Text(docsOpcionais ? 'Documentos do combustível (opcionais)' : 'Documentos do combustível (obrigatórios)',
               style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w600, color: AppColors.dark)),
           const SizedBox(height: 6),
           for (final d in _docsCombustivel)

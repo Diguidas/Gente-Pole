@@ -263,6 +263,13 @@ class _FeedbackGestorColabScreenState extends State<FeedbackGestorColabScreen> {
     );
   }
 
+  String _dataHora(dynamic iso) {
+    final d = DateTime.tryParse('${iso ?? ''}')?.toLocal();
+    if (d == null) return '';
+    String p(int n) => n.toString().padLeft(2, '0');
+    return '${p(d.day)}/${p(d.month)}/${d.year} às ${p(d.hour)}:${p(d.minute)}';
+  }
+
   Widget _cardRecebido(Map<String, dynamic> item) {
     final autor = item['autor'] as Map?;
     final nomeAutor = item['anonimo'] == true
@@ -304,8 +311,14 @@ class _FeedbackGestorColabScreenState extends State<FeedbackGestorColabScreen> {
               ],
             ],
           ),
+          if (_dataHora(item['criado_em']).isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(_dataHora(item['criado_em']),
+                style: const TextStyle(
+                    fontSize: 11, color: Color(0xFF94A3B8))),
+          ],
           const SizedBox(height: 6),
-          MarkdownTexto(item['texto'] as String? ?? '',
+          MarkdownTexto(item['texto'] as String? ?? '', italicoCinza: true,
               style: AppTextStyles.corpoNormal),
           if (_selosItens(item).isNotEmpty) ...[
             const SizedBox(height: 8),

@@ -38,7 +38,7 @@ class _PesquisaListScreenState extends State<PesquisaListScreen> {
               context,
               MaterialPageRoute(
                 builder: (_) => PesquisaRespostaScreen(
-                  pesquisaId: p['id'] as int,
+                  pesquisaId: p['id'] as int, envioId: p['_envio_id'] as int?,
                   titulo: p['titulo'] as String? ?? '',
                   anonima: p['anonima'] as bool? ?? false,
                   pedirOptIn: p['pedir_opt_in'] as bool? ?? false,
@@ -197,7 +197,7 @@ class _PesquisaListScreenState extends State<PesquisaListScreen> {
                 context,
                 MaterialPageRoute(
                   builder: (_) => PesquisaRespostaScreen(
-                    pesquisaId: p['id'] as int,
+                    pesquisaId: p['id'] as int, envioId: p['_envio_id'] as int?,
                     titulo: titulo,
                     anonima: anonima,
                     pedirOptIn: pedirOptIn,

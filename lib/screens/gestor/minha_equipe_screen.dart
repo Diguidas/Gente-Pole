@@ -24,6 +24,54 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
   // Situação no RM (Ativo, Férias, Afastado...) por colaborador, e o filtro escolhido.
   Map<int, String> _situacoes = {};
   String? _filtroSituacao; // null = todas
+  // Padrão de acesso e humor médio (7 dias) por colaborador, igual ao painel web.
+  Map<int, Map<String, dynamic>> _engajamento = {};
+
+  static const _padroesAcesso = <String, ({String rotulo, Color cor})>{
+    'constante': (rotulo: 'Acesso constante', cor: Color(0xFF16A34A)),
+    'alternado': (rotulo: 'Acesso alternado', cor: Color(0xFFD97706)),
+    'uma_vez': (rotulo: 'Acessou só uma vez', cor: Color(0xFF7C3AED)),
+    'parou': (rotulo: 'Parou de acessar', cor: Color(0xFFEA580C)),
+    'nunca': (rotulo: 'Nunca acessou', cor: Color(0xFFDC2626)),
+  };
+
+  Widget _miniTag(String texto, Color cor) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: cor.withOpacity(0.12),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Text(texto,
+            style: GoogleFonts.poppins(
+                fontSize: 10.5, fontWeight: FontWeight.w600, color: cor)),
+      );
+
+  /// Tags de padrão de acesso e humor médio dos últimos 7 dias.
+  Widget _tagsEngajamento(int id) {
+    final e = _engajamento[id];
+    if (e == null) return const SizedBox.shrink();
+    final p = _padroesAcesso['${e['padrao']}'];
+    final q = (e['humor_qtd'] as num?)?.toInt() ?? 0;
+    final humor = q == 0 ? null : ((e['humor_soma'] as num?) ?? 0) / q;
+    final corHumor = humor == null
+        ? AppColors.cinzaTexto
+        : humor >= 4
+            ? const Color(0xFF16A34A)
+            : humor >= 3
+                ? const Color(0xFFD97706)
+                : const Color(0xFFDC2626);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(spacing: 5, runSpacing: 3, children: [
+        if (p != null) _miniTag(p.rotulo, p.cor),
+        _miniTag(
+            humor == null
+                ? 'Humor 7d: sem registro'
+                : 'Humor 7d: ${humor.toStringAsFixed(1)}',
+            corHumor),
+      ]),
+    );
+  }
 
   /// Verde = ativo; vermelho = demitido/rescisão; laranja = afastamentos e demais.
   Color _corSituacao(String desc) {
@@ -122,6 +170,10 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
       _setoresAcesso = setores;
       final equipe = await _api.buscarMinhaEquipeVisao();
       await _carregarSituacoes(equipe);
+      try {
+        _engajamento = await _api.buscarEngajamentoEquipe(
+            ids: [for (final c in equipe) c.id], dias: 7);
+      } catch (_) {/* só não mostra as tags */}
       try {
         _hierarquiaSetores = await _api.listarHierarquiaDosSetores(setores);
       } catch (_) {/* sem lideranças: só a lista de colaboradores */}
@@ -583,6 +635,7 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
                     padding: const EdgeInsets.only(top: 4),
                     child: _tagSituacao(_situacoes[c.id]!),
                   ),
+                _tagsEngajamento(c.id),
               ],
             ),
           ),

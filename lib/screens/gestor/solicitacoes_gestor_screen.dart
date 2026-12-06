@@ -170,13 +170,13 @@ class _SolicitacoesGestorScreenState extends State<SolicitacoesGestorScreen> {
         ? await Navigator.push<bool>(
             context,
             MaterialPageRoute(
-                builder: (_) => PedidoValorScreen(pedido: pedidoValor, gestor: gestor, equipe: _equipe)),
+                builder: (_) => PedidoValorScreen(pedido: pedidoValor, gestor: gestor, equipe: [gestor, ..._equipe.where((c) => c.id != gestor.id)])),
           )
         : await showDialog<bool>(
             context: context,
             builder: (_) => switch (tipo) {
               'liberacao_saida' => DialogLiberacaoSaida(equipe: _equipe, api: _api),
-              'uber' => DialogUber(gestor: gestor, equipe: _equipe, api: _api),
+              'uber' => DialogUber(gestor: gestor, equipe: [gestor, ..._equipe.where((c) => c.id != gestor.id)], api: _api),
               _ => DialogAdiantamento13(gestor: gestor, equipe: _equipe, api: _api),
             },
           );

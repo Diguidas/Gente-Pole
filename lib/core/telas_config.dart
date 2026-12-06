@@ -8,6 +8,8 @@ class TelasConfig extends ChangeNotifier {
   static final TelasConfig instance = TelasConfig._();
 
   Set<String> _off = {};
+  // Telas bloqueadas só para a pessoa logada (usuarios_admin.telas_bloqueadas).
+  Set<String> _pessoa = {};
   bool carregado = false;
 
   Future<void> carregar() async {
@@ -17,11 +19,17 @@ class TelasConfig extends ChangeNotifier {
     } catch (_) {
       // sem a tabela / sem rede: nada é escondido por erro
     }
+    try {
+      _pessoa = await ApiService().telasBloqueadasDaPessoa();
+    } catch (_) {
+      // sem coluna / sem rede: nada é escondido por erro
+    }
     carregado = true;
     notifyListeners();
   }
 
-  bool desligada(String chave) => _off.contains(chave);
+  /// Desligada para todos ou bloqueada para esta pessoa.
+  bool desligada(String chave) => _off.contains(chave) || _pessoa.contains(chave);
 }
 
 /// Título do botão em Serviços -> chave da tela/área no painel.

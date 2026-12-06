@@ -40,6 +40,7 @@ import 'package:flutter/gestures.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'comentarios_sheet.dart';
 import '../../widgets/assinatura_pendente_card.dart';
+import '../solicitacoes/manutencao_predial_screens.dart' show abrirManutencaoPredial;
 
 const _douradoResposta = Color(0xFFB8860B);
 
@@ -138,6 +139,7 @@ class _FeedScreenState extends State<FeedScreen> {
     _carregarChamadosParaAvaliar();
     _carregarPendenciasChamadoTi();
     _carregarSolicitacoesParaValidar();
+    _carregarManutencoesParaAvaliar();
     _carregarVisitasChegaram();
     _scrollCtrl.addListener(_onScroll);
     feedTopoSinal.addListener(_voltarAoTopo);
@@ -555,6 +557,58 @@ class _FeedScreenState extends State<FeedScreen> {
       if (!mounted) return;
       setState(() => _solicitacoesParaValidar = l);
     } catch (_) {}
+  }
+
+  // Manutenção Predial encerrada e ainda sem avaliação: card fixo no feed (o push avisou no encerramento).
+  List<Map<String, dynamic>> _manutencoesParaAvaliar = [];
+
+  Future<void> _carregarManutencoesParaAvaliar() async {
+    try {
+      final l = await _api.listarManutencoesParaAvaliar();
+      if (!mounted) return;
+      setState(() => _manutencoesParaAvaliar = l);
+    } catch (_) {}
+  }
+
+  Widget _buildManutencaoAvaliarCard(Map<String, dynamic> s) {
+    const cor = Color(0xFFF59E0B);
+    final codigo = s['codigo'] ?? s['id'];
+    final payload = (s['payload'] as Map?)?.cast<String, dynamic>() ?? {};
+    final tipo = '${payload['Tipo de solicitação'] ?? ''}'.trim();
+    return GestureDetector(
+      onTap: () async {
+        await abrirManutencaoPredial(context, s['id'] as int);
+        _carregarManutencoesParaAvaliar();
+      },
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: cor.withOpacity(0.10),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: cor.withOpacity(0.5)),
+        ),
+        child: Row(children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: cor.withOpacity(0.18), borderRadius: BorderRadius.circular(12)),
+            child: const Icon(Icons.star_rounded, color: cor),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Avalie o serviço de Manutenção Predial',
+                  style: GoogleFonts.poppins(fontSize: 13.5, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 2),
+              Text(
+                  'Nº $codigo${tipo.isEmpty ? '' : ' · $tipo'} foi encerrado. Avalie para poder abrir uma nova solicitação.',
+                  style: GoogleFonts.poppins(fontSize: 11.5, color: Colors.black54)),
+            ]),
+          ),
+          const Icon(Icons.chevron_right_rounded, color: cor),
+        ]),
+      ),
+    );
   }
 
   Future<void> _validarSolicitacao(Map<String, dynamic> s, bool valida) async {
@@ -1802,6 +1856,7 @@ class _FeedScreenState extends State<FeedScreen> {
       for (final v in _visitasChegaram) _buildVisitaChegouCard(v),
       for (final p in _pendenciasChamadoTi) _buildChamadoTiPendenciaCard(p),
       for (final s in _solicitacoesParaValidar) _buildSolicitacaoValidarCard(s),
+      for (final s in _manutencoesParaAvaliar) _buildManutencaoAvaliarCard(s),
       if (_chamadosParaAvaliar.isNotEmpty) _buildChamadoTiAvaliarCard(),
       if (_pesquisaExperienciaPendente != null)
         _buildPesquisaExperienciaCard(),
@@ -2350,7 +2405,7 @@ class _FeedScreenState extends State<FeedScreen> {
           context,
           MaterialPageRoute(
             builder: (_) => PesquisaRespostaScreen(
-              pesquisaId: p['id'] as int,
+              pesquisaId: p['id'] as int, envioId: p['_envio_id'] as int?,
               titulo: p['titulo'] as String? ?? 'Período de Experiência',
               anonima: p['anonima'] as bool? ?? false,
               pedirOptIn: p['pedir_opt_in'] as bool? ?? false,

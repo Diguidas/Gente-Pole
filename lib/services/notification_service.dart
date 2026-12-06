@@ -17,6 +17,8 @@ import '../screens/lojinha/lojinha_home_screen.dart';
 import '../screens/atestado/atestado_colab_screen.dart';
 import '../screens/pesquisa/pesquisa_list_screen.dart';
 import '../screens/gestor/vagas_gestor_screen.dart';
+import '../screens/solicitacoes/manutencao_predial_screens.dart' show ManutencaoPredialScreen;
+import '../screens/oportunidades/eu_crio_oportunidades_screen.dart';
 import '../screens/massoterapia/massoterapia_screen.dart';
 import '../screens/nutricionista/nutricionista_screen.dart';
 import '../screens/fisioterapia/fisioterapia_screen.dart';
@@ -256,7 +258,20 @@ class NotificationService {
         );
       case 'solicitacoes':
         // Solicitação aguardando validação: o card com Validar / Não validar fica no topo do Feed.
+        // Se for Manutenção Predial, abre a página do chamado (propostas, avaliação, anotações).
         AppNavigator.goToTab(0);
+        final solicitacaoId = _itemId(data);
+        if (solicitacaoId != null) {
+          ApiService().buscarSolicitacaoPorId(solicitacaoId).then((s) {
+            if (s?['tipo'] == 'manutencao_predial') {
+              AppNavigator.navigatorKey.currentState?.push(
+                MaterialPageRoute(
+                  builder: (_) => ManutencaoPredialScreen(solicitacaoId: solicitacaoId),
+                ),
+              );
+            }
+          }).catchError((_) {});
+        }
       case 'consulta_medica':
         AppNavigator.goToTab(2);
         AppNavigator.navigatorKey.currentState?.push(
@@ -275,6 +290,12 @@ class NotificationService {
           MaterialPageRoute(
             builder: (_) => VagasGestorScreen(vagaIdParaAbrir: _itemId(data)),
           ),
+        );
+      case 'indicacao_pendente':
+      case 'indicacao':
+        AppNavigator.goToTab(2);
+        AppNavigator.navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const EuCrioOportunidadesScreen()),
         );
       case 'candidato_chat':
         AppNavigator.goToTab(2);

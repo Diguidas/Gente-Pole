@@ -13,8 +13,12 @@ class PesquisaRespostaScreen extends StatefulWidget {
   /// Imagem de topo (opcional) cadastrada no admin.
   final String? imagemUrl;
 
+  /// Envio exato da pesquisa (quando a lista já sabe). Sem ele, o envio é deduzido.
+  final int? envioId;
+
   const PesquisaRespostaScreen({
     super.key,
+    this.envioId,
     required this.pesquisaId,
     required this.titulo,
     required this.anonima,
@@ -229,9 +233,17 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
   Future<void> _recusar() async {
     final colaboradorId = _api.colaboradorAtual?.id;
     if (colaboradorId == null) return;
+    if (_motivoRecusaCtrl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Conte rapidamente o motivo antes de encerrar.'),
+      ));
+      return;
+    }
     setState(() => _enviandoRecusa = true);
     final ok = await _api.recusarPesquisaColab(
       pesquisaId: widget.pesquisaId,
+      envioFixoId: widget.envioId,
+      anonima: widget.anonima,
       colaboradorId: colaboradorId,
       motivo: _motivoRecusaCtrl.text,
     );
@@ -353,6 +365,7 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
 
     final ok = await _api.responderPesquisa(
       pesquisaId: widget.pesquisaId,
+      envioFixoId: widget.envioId,
       anonima: widget.anonima,
       respostas: _respostas,
       motivosNao: _motivosNao,

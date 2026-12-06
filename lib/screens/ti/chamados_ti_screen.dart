@@ -42,6 +42,49 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
   Map<int, Map<String, dynamic>> _pendencias = {};
   bool _loading = true;
   bool _jaAbriuDeepLink = false;
+  // Grupo "Concluídos" recolhido por padrão.
+  bool _mostrarConcluidos = false;
+
+  /// Removido, ou concluído e já avaliado.
+  bool _estaFinalizado(Map<String, dynamic> c) {
+    final id = c['azure_work_item_id'] as int;
+    final info = _status[id.toString()] as Map<String, dynamic>?;
+    final estado = info?['state'] as String?;
+    final coluna = info?['boardColumn'] as String?;
+    if ((estado ?? '').toLowerCase() == 'removed') return true;
+    final concluido =
+        estado == 'Closed' || _etapaLimpa(coluna ?? '') == 'Concluído';
+    return concluido && _avaliados.contains(id);
+  }
+
+  /// Em aberto (inclui concluído aguardando avaliação) × concluídos (avaliados ou removidos).
+  List<Object> _linhasAgrupadas() {
+    final abertos = <Map<String, dynamic>>[];
+    final finalizados = <Map<String, dynamic>>[];
+    for (final c in _chamados) {
+      (_estaFinalizado(c) ? finalizados : abertos).add(c);
+    }
+    return <Object>[
+      if (finalizados.isNotEmpty) 'h_abertos',
+      ...abertos,
+      if (finalizados.isNotEmpty) 'h_concluidos',
+      if (finalizados.isNotEmpty && _mostrarConcluidos) ...finalizados,
+    ];
+  }
+
+  Widget _cabecalhoGrupo(String titulo, int qtd, IconData icone,
+      {bool margem = true}) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: margem ? 12 : 0),
+      child: Row(children: [
+        Icon(icone, size: 18, color: AppColors.cinzaTexto),
+        const SizedBox(width: 6),
+        Text('$titulo ($qtd)',
+            style: AppTextStyles.corpoMedio
+                .copyWith(fontWeight: FontWeight.w700, fontSize: 13.5)),
+      ]),
+    );
+  }
 
   @override
   void initState() {
@@ -274,9 +317,39 @@ class _ChamadosTiScreenState extends State<ChamadosTiScreen> {
                   onRefresh: _carregar,
                   child: ListView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
-                    itemCount: _chamados.length,
+                    itemCount: _linhasAgrupadas().length,
                     itemBuilder: (_, i) {
-                      final c = _chamados[i];
+                      final linha = _linhasAgrupadas()[i];
+                      if (linha == 'h_abertos') {
+                        return _cabecalhoGrupo(
+                            'Em aberto',
+                            _chamados.where((x) => !_estaFinalizado(x)).length,
+                            Icons.autorenew_rounded);
+                      }
+                      if (linha == 'h_concluidos') {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => setState(
+                                () => _mostrarConcluidos = !_mostrarConcluidos),
+                            child: Row(children: [
+                              Expanded(
+                                  child: _cabecalhoGrupo(
+                                      'Concluídos',
+                                      _chamados.where(_estaFinalizado).length,
+                                      Icons.check_circle_rounded,
+                                      margem: false)),
+                              Icon(
+                                  _mostrarConcluidos
+                                      ? Icons.expand_less_rounded
+                                      : Icons.expand_more_rounded,
+                                  color: AppColors.cinzaTexto),
+                            ]),
+                          ),
+                        );
+                      }
+                      final c = linha as Map<String, dynamic>;
                       final workItemId = c['azure_work_item_id'] as int;
                       final info = _status[workItemId.toString()] as Map<String, dynamic>?;
                       final estado = info?['state'] as String?;

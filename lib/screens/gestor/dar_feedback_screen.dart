@@ -285,8 +285,8 @@ class _DarFeedbackScreenState extends State<DarFeedbackScreen> {
       final titulo = _perguntasModelo[i]['titulo'] as String? ?? '';
       final legenda = _perguntasModelo[i]['legenda'] as String? ?? '';
       buffer.writeln('**$titulo**');
-      if (legenda.isNotEmpty) buffer.writeln(legenda);
-      buffer.writeln(_respostasPerguntas[i].text.trim());
+      if (legenda.isNotEmpty) buffer.writeln('*$legenda*'); // orientação do modelo em itálico
+      buffer.writeln('**Resposta do gestor:** ${_respostasPerguntas[i].text.trim()}');
       if (i < _perguntasModelo.length - 1) buffer.writeln();
     }
     return buffer.toString().trim();

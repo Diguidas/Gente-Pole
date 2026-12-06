@@ -57,7 +57,7 @@ class _PeriodoExperienciaScreenState extends State<PeriodoExperienciaScreen> {
       }
       Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (_) => PesquisaRespostaScreen(
-          pesquisaId: pesquisa['id'] as int,
+          pesquisaId: pesquisa['id'] as int, envioId: pesquisa['_envio_id'] as int?,
           titulo: pesquisa['titulo'] as String? ?? 'Período de Experiência',
           anonima: pesquisa['anonima'] as bool? ?? false,
           pedirOptIn: pesquisa['pedir_opt_in'] as bool? ?? false,

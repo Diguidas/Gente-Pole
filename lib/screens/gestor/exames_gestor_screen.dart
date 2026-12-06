@@ -259,6 +259,12 @@ class _ExamesGestorScreenState extends State<ExamesGestorScreen> {
                                   if (clinica != null && clinica.isNotEmpty)
                                     _chip(clinica, const Color(0xFF0EA5E9)),
                                 ]),
+                                if ((e['itens_totvs'] as String? ?? '').trim().isNotEmpty) ...[
+                                  const SizedBox(height: 6),
+                                  Text('Exames: ${e['itens_totvs']}',
+                                      style: GoogleFonts.poppins(
+                                          fontSize: 11.5, color: AppColors.cinzaTexto)),
+                                ],
                                 const SizedBox(height: 14),
                                 Row(children: [
                                 Expanded(
@@ -292,7 +298,7 @@ class _ExamesGestorScreenState extends State<ExamesGestorScreen> {
                                                 color: Colors.white))
                                         : const Icon(Icons.check,
                                             size: 16, color: Colors.white),
-                                    label: Text('Confirmar',
+                                    label: Text('Autorizar',
                                         style: GoogleFonts.poppins(
                                             fontSize: 13,
                                             fontWeight: FontWeight.w600,

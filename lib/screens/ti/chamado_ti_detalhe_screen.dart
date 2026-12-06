@@ -85,6 +85,8 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
   final List<PlatformFile> _anexos = [];
   bool _loading = true;
   bool _enviando = false;
+  // Anexos da resposta à definição da TI (painel de pendência).
+  List<PlatformFile> _anexosResposta = [];
   bool _reabrindo = false;
   // Pendência do solicitante (definição da TI / validação) e o que ele digitou.
   Map<String, dynamic>? _pendencia;
@@ -257,15 +259,18 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
     DateTime? data,
     required String comentarioLocal,
     required String msgOk,
+    List<PlatformFile> anexos = const [],
   }) async {
     setState(() => _agindo = true);
     try {
-      final novoEstado = await _api.acaoChamadoTI(
+      final r = await _api.acaoChamadoTI(
         workItemId: widget.chamado['azure_work_item_id'] as int,
         acao: acao,
         texto: texto,
         data: data,
+        anexos: _paraUpload(anexos),
       );
+      final novoEstado = r.estado;
       if (!mounted) return;
       setState(() {
         _agindo = false;
@@ -276,13 +281,14 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
             'autor': widget.solicitanteNome,
             'data': DateTime.now().toIso8601String(),
             'viaApp': true,
-            'anexos': <Map<String, String>>[],
+            'anexos': r.anexos,
           },
         ];
         if (novoEstado != null) {
           _info = {...?_info, 'state': novoEstado, 'boardColumn': novoEstado};
           _pendencia = null;
           _respostaCtrl.clear();
+          _anexosResposta = [];
         } else if (data != null) {
           _pendencia = {
             ...?_pendencia,
@@ -300,30 +306,86 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
     }
   }
 
-  Future<String?> _pedirTexto(String titulo, String dica) async {
-    final ctrl = TextEditingController();
-    final r = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(titulo, style: AppTextStyles.tituloPequeno),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          minLines: 3,
-          maxLines: 5,
-          decoration: InputDecoration(hintText: dica),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancelar')),
-          ElevatedButton(
-            onPressed: () {
-              if (ctrl.text.trim().isEmpty) return;
-              Navigator.of(ctx).pop(ctrl.text.trim());
-            },
-            style: ElevatedButton.styleFrom(backgroundColor: _corTi),
-            child: const Text('Enviar', style: TextStyle(color: Colors.white)),
+  List<({Uint8List bytes, String nome})> _paraUpload(List<PlatformFile> arquivos) => [
+        for (final a in arquivos)
+          if (a.bytes != null) (bytes: Uint8List.fromList(a.bytes!), nome: a.name),
+      ];
+
+  Future<List<PlatformFile>> _escolherArquivos() async {
+    final r = await FilePicker.platform.pickFiles(withData: true, allowMultiple: true);
+    return r?.files ?? const [];
+  }
+
+  /// Chips dos arquivos escolhidos, cada um com X para remover.
+  Widget _chipsAnexos(List<PlatformFile> arquivos, void Function(int) remover) {
+    if (arquivos.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(spacing: 6, runSpacing: 6, children: [
+        for (var i = 0; i < arquivos.length; i++)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(color: AppColors.cinzaClaro, borderRadius: BorderRadius.circular(20)),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.attach_file_rounded, size: 14, color: _corTi),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Text(arquivos[i].name, overflow: TextOverflow.ellipsis, style: AppTextStyles.corpoMinimo),
+              ),
+              const SizedBox(width: 6),
+              InkWell(
+                onTap: () => remover(i),
+                child: const Icon(Icons.close_rounded, size: 14, color: AppColors.cinzaTexto),
+              ),
+            ]),
           ),
-        ],
+      ]),
+    );
+  }
+
+  Future<({String texto, List<PlatformFile> anexos})?> _pedirTexto(String titulo, String dica) async {
+    final ctrl = TextEditingController();
+    var arquivos = <PlatformFile>[];
+    final r = await showDialog<({String texto, List<PlatformFile> anexos})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text(titulo, style: AppTextStyles.tituloPequeno),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                minLines: 3,
+                maxLines: 5,
+                decoration: InputDecoration(hintText: dica),
+              ),
+              const SizedBox(height: 8),
+              _chipsAnexos(arquivos, (i) => setD(() => arquivos.removeAt(i))),
+              TextButton.icon(
+                onPressed: () async {
+                  final novos = await _escolherArquivos();
+                  if (novos.isNotEmpty) setD(() => arquivos = [...arquivos, ...novos]);
+                },
+                icon: const Icon(Icons.attach_file_rounded, size: 18, color: _corTi),
+                label: Text(arquivos.isEmpty ? 'Anexar prints ou fotos' : 'Adicionar mais anexos',
+                    style: const TextStyle(color: _corTi)),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancelar')),
+            ElevatedButton(
+              onPressed: () {
+                if (ctrl.text.trim().isEmpty) return;
+                Navigator.of(ctx).pop((texto: ctrl.text.trim(), anexos: arquivos));
+              },
+              style: ElevatedButton.styleFrom(backgroundColor: _corTi),
+              child: const Text('Enviar', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
       ),
     );
     // Não dar dispose aqui: o TextField ainda está na animação de saída do diálogo (assert _dependents.isEmpty).
@@ -332,10 +394,12 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
   }
 
   Future<void> _naoValidar() async {
-    final motivo = await _pedirTexto('Por que não validou?', 'Conte o que não funcionou ou o que faltou...');
-    if (motivo == null) return;
+    final r = await _pedirTexto('Por que não validou?', 'Conte o que não funcionou ou o que faltou...');
+    if (r == null) return;
+    final motivo = r.texto;
     await _executarAcao('reprovar',
         texto: motivo,
+        anexos: r.anexos,
         comentarioLocal: 'Chamado NÃO validado. Motivo: $motivo',
         msgOk: 'Registrado. O chamado voltou para Em Correção.');
   }
@@ -383,13 +447,31 @@ class _ChamadoTiDetalheScreenState extends State<ChamadoTiDetalheScreen> {
           onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(hintText: 'Escreva a sua definição...', filled: true, fillColor: Colors.white),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 6),
+        _chipsAnexos(_anexosResposta, (i) => setState(() => _anexosResposta.removeAt(i))),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _agindo
+                ? null
+                : () async {
+                    final novos = await _escolherArquivos();
+                    if (!mounted || novos.isEmpty) return;
+                    setState(() => _anexosResposta = [..._anexosResposta, ...novos]);
+                  },
+            icon: const Icon(Icons.attach_file_rounded, size: 18, color: _corTi),
+            label: Text(_anexosResposta.isEmpty ? 'Anexar prints ou fotos' : 'Adicionar mais anexos',
+                style: const TextStyle(color: _corTi)),
+          ),
+        ),
+        const SizedBox(height: 4),
         SizedBox(
           width: double.infinity,
           child: ElevatedButton.icon(
             onPressed: (_agindo || _respostaCtrl.text.trim().isEmpty)
                 ? null
                 : () => _executarAcao('responder',
+                    anexos: List<PlatformFile>.from(_anexosResposta),
                     texto: _respostaCtrl.text.trim(),
                     comentarioLocal: _respostaCtrl.text.trim(),
                     msgOk: 'Resposta enviada. O chamado voltou para Em Andamento.'),

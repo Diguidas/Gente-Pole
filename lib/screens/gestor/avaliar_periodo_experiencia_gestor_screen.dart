@@ -42,6 +42,8 @@ class _AvaliarPeriodoExperienciaGestorScreenState
   List<Map<String, dynamic>> _acomp = [];
   Map<int, Map<String, dynamic>> _porColab = {};
   int _meuId = 0;
+  List<Map<String, dynamic>> _desligados = [];
+  Map<String, String> _nomesFilial = {};
   final _filtro = FiltroExperiencia();
 
   @override
@@ -119,9 +121,13 @@ class _AvaliarPeriodoExperienciaGestorScreenState
       final extras = await Future.wait([
         _api.buscarPesosTemplates(templateIds),
         _api.listarNineBoxLegendas(),
+        _api.listarDesligadosExperienciaEquipe(),
+        _api.nomesFiliais(),
       ]);
       if (!mounted) return;
       setState(() {
+        _desligados = extras[2] as List<Map<String, dynamic>>;
+        _nomesFilial = extras[3] as Map<String, String>;
         _avaliacoes = todas
             .where((a) => a['gestor_em'] == null && _naJanela(a))
             .toList();
@@ -434,6 +440,7 @@ class _AvaliarPeriodoExperienciaGestorScreenState
         children: switch (_tela) {
           1 => _telaNineBox(),
           2 => _telaAcompanhamento(),
+          3 => _telaVisaoGeral(),
           _ => _telaInicial(),
         },
       ),
@@ -450,6 +457,13 @@ class _AvaliarPeriodoExperienciaGestorScreenState
       Text('Escolha o que você quer ver',
           style: AppTextStyles.corpoMedio.copyWith(fontWeight: FontWeight.w600)),
       const SizedBox(height: 16),
+      _botaoTela(
+        icone: Icons.insights_outlined,
+        titulo: 'Visão geral',
+        descricao: 'Andamento das avaliações, desligamentos e resultado por filial',
+        onTap: () => setState(() => _tela = 3),
+      ),
+      const SizedBox(height: 14),
       _botaoTela(
         icone: Icons.grid_view_rounded,
         titulo: 'Matriz 9Box',
@@ -534,6 +548,135 @@ class _AvaliarPeriodoExperienciaGestorScreenState
               style: AppTextStyles.corpoMedio.copyWith(fontWeight: FontWeight.w700)),
         ),
       ]);
+
+  // ── Tela 3: Visão geral (3 cartões, como no painel da RH) ──────────────
+
+  bool _itemConcluido(Map<String, dynamic> a) =>
+      a['status'] == 'concluida' || _temAvaliacaoConcluida(a);
+
+  Widget _cartao(String titulo, String? sub, List<Widget> filhos) => Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(titulo,
+              style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700)),
+          if (sub != null)
+            Text(sub,
+                style: GoogleFonts.poppins(fontSize: 11, color: AppColors.cinzaTexto)),
+          const SizedBox(height: 12),
+          ...filhos,
+        ]),
+      );
+
+  Widget _barra(String rotulo, int valor, int total, Color cor) => Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          SizedBox(
+              width: 110,
+              child: Text(rotulo,
+                  style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.cinzaTexto))),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: total == 0 ? 0 : valor / total,
+                minHeight: 10,
+                color: cor,
+                backgroundColor: const Color(0xFFF1F5F9),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text('$valor',
+              style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600)),
+        ]),
+      );
+
+  List<Widget> _telaVisaoGeral() {
+    final itens = _acomp;
+    final conc = itens.where(_itemConcluido).length;
+    final naoIni =
+        itens.where((a) => !_itemConcluido(a) && a['status'] == 'nao_iniciada').length;
+    final and = itens.length - conc - naoIni;
+    final pct = itens.isEmpty ? 0 : (conc * 100 / itens.length).round();
+
+    // Turmas de 45 e 90 dias (avaliados + desligados, sem contar duas vezes).
+    String chave(Map<String, dynamic> m) => '${m['nome']}|${m['data_admissao']}';
+    final vistos = <String>{};
+    var geral = 0;
+    for (final a in itens) {
+      if (!vistos.add(chave(a))) continue;
+      if (DateTime.tryParse('${a['data_admissao'] ?? ''}') == null) continue;
+      geral++;
+    }
+    var dem = 0;
+    final porIniciativa = <String, int>{};
+    for (final d in _desligados) {
+      if (!vistos.add(chave(d))) continue;
+      geral++;
+      dem++;
+      final t = '${d['tipo_descricao'] ?? ''}'.toLowerCase();
+      final ini = '${d['iniciativa'] ?? ''}';
+      final k = ini == 'colaborador'
+          ? 'Pediram demissão'
+          : ini == 'termino' || t.contains('término')
+              ? 'Término de contrato'
+              : ini == 'empresa'
+                  ? 'Iniciativa da empresa'
+                  : 'Outros';
+      porIniciativa[k] = (porIniciativa[k] ?? 0) + 1;
+    }
+
+    // Concluídas por filial (ou por setor, se só houver uma filial).
+    final porFilial = <String, List<Map<String, dynamic>>>{};
+    for (final a in itens) {
+      final b = '${a['branch'] ?? ''}'.trim();
+      if (b.isEmpty) continue;
+      final nome = _nomesFilial['${a['empresa'] ?? ''}:$b'] ?? _nomesFilial[b] ?? 'Filial $b';
+      porFilial.putIfAbsent(nome, () => []).add(a);
+    }
+    var grupos = porFilial;
+    var tituloGrupo = 'Avaliações concluídas por filial';
+    if (porFilial.length <= 1) {
+      grupos = {};
+      for (final a in itens) {
+        final s = '${a['setor'] ?? ''}'.trim();
+        grupos.putIfAbsent(s.isEmpty ? 'Sem setor' : s, () => []).add(a);
+      }
+      tituloGrupo = 'Avaliações concluídas por setor';
+    }
+
+    return [
+      _cabecalhoTela('Visão geral · Período de Experiência'),
+      const SizedBox(height: 14),
+      _cartao('Avaliações', '% concluídas pelo líder · $pct%', [
+        _barra('Concluídas', conc, itens.length, const Color(0xFF16A34A)),
+        _barra('Em andamento', and, itens.length, const Color(0xFFF59E0B)),
+        _barra('Líder não iniciou', naoIni, itens.length, const Color(0xFF94A3B8)),
+      ]),
+      _cartao('Desligamentos na experiência',
+          '$dem de $geral pessoas (turmas de 45 e 90 dias)', [
+        _barra('Seguem', geral - dem, geral, const Color(0xFF6366F1)),
+        _barra('Desligados', dem, geral, const Color(0xFFDC2626)),
+        if (porIniciativa.isNotEmpty) const Divider(height: 20),
+        for (final e in porIniciativa.entries)
+          _barra(e.key, e.value, dem, const Color(0xFFDC2626)),
+      ]),
+      _cartao(tituloGrupo, null, [
+        if (grupos.isEmpty)
+          Text('Sem dados.',
+              style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
+        for (final e in grupos.entries)
+          _barra(e.key, e.value.where(_itemConcluido).length, e.value.length,
+              const Color(0xFF16A34A)),
+      ]),
+    ];
+  }
 
   // ── Tela 1: Matriz 9Box (toda a hierarquia, com filtros) ───────────────
 

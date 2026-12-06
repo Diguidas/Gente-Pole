@@ -115,7 +115,10 @@ class _VisitantesScreenState extends State<VisitantesScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _FormularioVisitaSheet(colaboradorId: id, existente: existente),
+      builder: (_) => _FormularioVisitaSheet(
+          colaboradorId: id,
+          filialOrigem: _api.colaboradorAtual?.filialEfetiva,
+          existente: existente),
     );
     if (salvo == true) _carregar();
   }
@@ -272,14 +275,19 @@ class _VisitantesScreenState extends State<VisitantesScreen> {
 
 class _FormularioVisitaSheet extends StatefulWidget {
   final int colaboradorId;
+  final String? filialOrigem;
   final Map<String, dynamic>? existente;
-  const _FormularioVisitaSheet({required this.colaboradorId, this.existente});
+  const _FormularioVisitaSheet(
+      {required this.colaboradorId, this.filialOrigem, this.existente});
 
   @override
   State<_FormularioVisitaSheet> createState() => _FormularioVisitaSheetState();
 }
 
 class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
+  final _api = ApiService();
+  String? _unidade; // chave da filial onde a visita acontece
+  List<Map<String, dynamic>> _unidades = [];
   final _db = Supabase.instance.client;
   final _nome = TextEditingController();
   final _cpf = TextEditingController();
@@ -332,6 +340,9 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
   @override
   void initState() {
     super.initState();
+    // Sem unidade informada, vale a de origem do colaborador.
+    _unidade = (widget.existente?['unidade'] as String?) ?? widget.filialOrigem;
+    _carregarUnidades();
     final e = widget.existente;
     if (e != null) {
       _nome.text = e['nome'] ?? '';
@@ -356,6 +367,21 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
       c.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _carregarUnidades() async {
+    try {
+      final todas = await _api.listarFiliais();
+      if (!mounted) return;
+      setState(() => _unidades = todas);
+    } catch (_) {}
+  }
+
+  String _nomeUnidade(String? chave) {
+    for (final u in _unidades) {
+      if (u['chave'] == chave) return u['nome'] as String;
+    }
+    return chave == null ? '' : 'Filial $chave';
   }
 
   Future<void> _escolherData() async {
@@ -426,6 +452,7 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
           ? null
           : '${_hora!.hour.toString().padLeft(2, '0')}:${_hora!.minute.toString().padLeft(2, '0')}',
       'modo_chegada': _modo,
+      'unidade': _unidade,
       'recebedor_colaborador_id': _euRecebo ? null : _recebedorId,
       'recebedor_nome': _euRecebo ? null : _recebedorNome,
       'placa': veiculo ? _placa.text.trim().toUpperCase() : null,
@@ -510,6 +537,44 @@ class _FormularioVisitaSheetState extends State<_FormularioVisitaSheet> {
                   ),
                 ),
               const SizedBox(height: 12),
+              if (_unidades.isNotEmpty) ...[
+                DropdownButtonFormField<String>(
+                  value: _unidades.any((u) => u['chave'] == _unidade) ? _unidade : null,
+                  isExpanded: true,
+                  decoration: _dec('Unidade da visita *'),
+                  items: [
+                    for (final u in _unidades)
+                      DropdownMenuItem(
+                          value: u['chave'] as String, child: Text(u['nome'] as String)),
+                  ],
+                  onChanged: (v) => setState(() => _unidade = v),
+                ),
+                if (widget.filialOrigem != null &&
+                    _unidade != null &&
+                    _unidade != widget.filialOrigem)
+                  Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Icon(Icons.warning_amber_rounded,
+                          size: 18, color: Color(0xFFB45309)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Atenção: ${_nomeUnidade(_unidade)} não é a sua unidade '
+                          '(${_nomeUnidade(widget.filialOrigem)}). Confirme se o visitante '
+                          'deve mesmo ser recebido lá; pode ser em outra cidade.',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF92400E)),
+                        ),
+                      ),
+                    ]),
+                  ),
+                const SizedBox(height: 12),
+              ],
               TextField(controller: _empresa, decoration: _dec('Empresa do visitante')),
               const SizedBox(height: 12),
               TextField(controller: _motivo, decoration: _dec('Motivo da visita')),

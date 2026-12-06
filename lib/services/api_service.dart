@@ -433,6 +433,21 @@ class ApiService {
     return List<Map<String, dynamic>>.from(r as List);
   }
 
+  /// Ids das telas bloqueadas para a pessoa logada (usuarios_admin.telas_bloqueadas),
+  /// igual ao telasBloqueadasDaPessoa do web.
+  Future<Set<String>> telasBloqueadasDaPessoa() async {
+    final colab = colaboradorAtual;
+    if (colab == null) return <String>{};
+    final r = await _client
+        .from('usuarios_admin')
+        .select('telas_bloqueadas')
+        .eq('matricula', colab.matricula)
+        .eq('empresa', colab.empresa ?? '')
+        .maybeSingle();
+    final l = r?['telas_bloqueadas'];
+    return l is List ? l.map((e) => e.toString()).toSet() : <String>{};
+  }
+
   // ─── Treinamento & Desenvolvimento (UniPole) ───────────────────────────────
 
   Future<Map<String, dynamic>> tdConfig() async {
@@ -3060,7 +3075,7 @@ class ApiService {
     if (setores.isEmpty) return [];
     final data = await _client
         .from('exames')
-        .select('id, tipo, clinica, data_agendamento, observacoes, '
+        .select('id, tipo, clinica, data_agendamento, observacoes, itens_totvs, '
             'colaborador:colaborador_id(id, nome, setor, cargo)')
         .eq('status_confirmacao', 'AGUARDANDO_GESTOR')
         .order('data_agendamento');
@@ -3083,13 +3098,30 @@ class ApiService {
   // pelas tabelas atestado_* (RLS: SESMT/RH gerem, o colaborador só lê tipos/motivos e os dele).
 
   /// Interruptor geral do atestado: desligado, o menu some do "Para Você". Nasce desligado.
-  Future<bool> atestadoAtivo() async {
+  /// Mesma regra do web: com [filtrarFilial] (padrão), vale também a lista de filiais liberadas
+  /// (atestado_config.filiais; vazia = todas) usando a filial de [filialChave] ou, se omitida,
+  /// a do colaborador logado (mesma chave do web: empresa 5 -> 'branch', demais -> 'empresa:branch').
+  Future<bool> atestadoAtivo({String? filialChave, bool filtrarFilial = true}) async {
     try {
-      final r = await _client.from('atestado_config').select('ativo').eq('id', 1).maybeSingle();
-      return r?['ativo'] as bool? ?? false;
+      final r = await _client.from('atestado_config').select('ativo, filiais').eq('id', 1).maybeSingle();
+      if (r?['ativo'] != true) return false;
+      if (!filtrarFilial) return true;
+      final fil = List<String>.from((r?['filiais'] as List?) ?? const []);
+      if (fil.isEmpty) return true;
+      final chave = filialChave ?? _filialPorBranchAtual();
+      return chave != null && fil.contains(chave);
     } catch (_) {
       return false;
     }
+  }
+
+  /// Igual a Colaborador.filialPorBranch do web: só o `branch` (sem cair no cod_centro).
+  String? _filialPorBranchAtual() {
+    final c = colaboradorAtual;
+    final b = (c?.branch ?? '').trim();
+    if (c == null || b.isEmpty) return null;
+    final e = (c.empresa ?? '').trim();
+    return (e.isEmpty || e == '5') ? b : '$e:$b';
   }
 
   /// [tabela]: 'atestado_tipos' ou 'atestado_motivos'.
@@ -3876,7 +3908,7 @@ class ApiService {
             ((c['quantidade'] as num?)?.toInt() ?? 0);
       }
       // Sem clamp: limite negativo precisa continuar negativo (bloqueia a compra).
-      final limiteDispAjustado = dados.limiteDisp - descontoCiclo;
+      final limiteDispAjustado = dados.limiteDisp + dados.bonificacao - descontoCiclo; // bonificação soma ao limite
 
       return LojinhaFuncionarioModel(
         limiteTotal: dados.limiteTotal,
@@ -5601,6 +5633,7 @@ class ApiService {
 
   Future<bool> responderPesquisa({
     required int pesquisaId,
+    int? envioFixoId,
     required bool anonima,
     required Map<int, dynamic> respostas,
     Map<int, String>? motivosNao,
@@ -5622,7 +5655,7 @@ class ApiService {
           setorSalvo = setorColab!.trim();
         }
       }
-      final envioId = await _resolverEnvioIdPesquisa(pesquisaId);
+      final envioId = envioFixoId ?? await _resolverEnvioIdPesquisa(pesquisaId);
       final alvoId = meuId == null
           ? null
           : await _resolverAlvoIdPesquisa(envioId, meuId);
@@ -5632,7 +5665,7 @@ class ApiService {
           .insert({
             'pesquisa_id': pesquisaId,
             'colaborador_id': anonima ? null : meuId,
-            'colaborador_alvo_id': alvoId,
+            'colaborador_alvo_id': (anonima && alvoId == meuId) ? null : alvoId,
             'envio_id': envioId,
             if (setorSalvo != null) 'setor': setorSalvo,
           })
@@ -5702,12 +5735,26 @@ class ApiService {
 
   // ─── Eu Crio Oportunidades ────────────────────────────────────────────────
 
+  /// Nome e cargo de quem a vaga está substituindo (sem salário no app).
+  Future<Map<String, dynamic>?> buscarColaboradorSubstituidoDaVaga(int colaboradorId) async {
+    try {
+      return await _client
+          .from('colaboradores')
+          .select('nome, cargo')
+          .eq('id', colaboradorId)
+          .maybeSingle();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<List<VagaModel>> listarVagasAbertas() async {
     final data = await _client
         .from('vagas')
         .select()
         .eq('status', 'ABERTA')
         .eq('status_requisicao', 'APROVADA')
+        .eq('publicada_portal', true)
         .order('created_at', ascending: false);
     // Vaga sigilosa não aparece no Eu Crio Oportunidades.
     return (data as List)
@@ -7616,16 +7663,19 @@ class ApiService {
   Future<bool> recusarPesquisaColab({
     required int pesquisaId,
     required int colaboradorId,
+    int? envioFixoId,
+    bool anonima = false,
     String? motivo,
   }) async {
     try {
-      final envioId = await _resolverEnvioIdPesquisa(pesquisaId);
+      final envioId = envioFixoId ?? await _resolverEnvioIdPesquisa(pesquisaId);
       final alvoId = await _resolverAlvoIdPesquisa(envioId, colaboradorId);
       await _client.from('pesquisa_respostas').insert({
         'pesquisa_id': pesquisaId,
-        'colaborador_id': colaboradorId,
-        'colaborador_alvo_id': alvoId,
+        'colaborador_id': anonima ? null : colaboradorId,
+        'colaborador_alvo_id': (anonima && alvoId == colaboradorId) ? null : alvoId,
         'envio_id': envioId,
+        'respondido_em': DateTime.now().toUtc().toIso8601String(),
         'recusou': true,
         if (motivo != null && motivo.trim().isNotEmpty)
           'motivo_recusa': motivo.trim(),
@@ -8278,6 +8328,8 @@ class ApiService {
         'nome': c['nome'],
         'cargo': c['cargo'],
         'setor': c['setor'],
+        'empresa': c['empresa'],
+        'branch': c['branch'],
         'data_admissao': c['data_admissao'],
         'status': status,
         'colab_respondeu': respondentes.contains(id),
@@ -8285,6 +8337,60 @@ class ApiService {
       });
     }
     return itens;
+  }
+
+  /// Padrão de acesso e humor dos últimos [dias] dias das pessoas de [ids] (função
+  /// engajamento_equipe, igual ao painel web). Chaves: colaborador_id, padrao, humor_soma, humor_qtd.
+  Future<Map<int, Map<String, dynamic>>> buscarEngajamentoEquipe({
+    required List<int> ids,
+    int dias = 7,
+  }) async {
+    final col = colaboradorAtual;
+    if (ids.isEmpty || col == null) return {};
+    final r = await _client.rpc('engajamento_equipe', params: {
+      'p_matricula': col.matricula,
+      'p_empresa': col.empresa,
+      'p_ids': ids,
+      'p_dias': dias,
+    });
+    return {
+      for (final m in r as List)
+        ((m['colaborador_id'] as num).toInt()):
+            Map<String, dynamic>.from(m as Map),
+    };
+  }
+
+  /// A etapa "Chamado de TI" ao solicitar vaga está ligada? (padrão: desligada)
+  Future<bool> tiVagaChamadoAtivo() async {
+    try {
+      return (await _client.rpc('ti_vaga_chamado_ativo')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Desligados até 100 dias de casa da equipe do gestor logado (função avpe_desligados_equipe).
+  Future<List<Map<String, dynamic>>> listarDesligadosExperienciaEquipe() async {
+    try {
+      final r = await _client.rpc('avpe_desligados_equipe');
+      return List<Map<String, dynamic>>.from(
+          (r as List).map((e) => Map<String, dynamic>.from(e as Map)));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Nomes das filiais ("empresa:branch" ou "branch" → nome).
+  Future<Map<String, String>> nomesFiliais() async {
+    try {
+      final res = await _client
+          .from('hierarquia_nomes')
+          .select('chave, nome')
+          .eq('tipo', 'filial');
+      return {for (final n in res as List) '${n['chave']}': '${n['nome']}'};
+    } catch (_) {
+      return {};
+    }
   }
 
   /// Todas as avaliações de período de experiência dos colaboradores dos
@@ -8434,6 +8540,7 @@ class ApiService {
     'treinamento': 'performance',
     'moveis_administrativos': 'facilites',
     'rota': 'facilites',
+    'manutencao_predial': 'facilites',
     'uber': 'dp',
     'uber_fixo': 'dp',
     'reembolso_sesmt': 'dp',
@@ -8596,6 +8703,90 @@ class ApiService {
       'texto': texto,
       if (autorNome != null) 'autor_nome': autorNome,
     });
+  }
+
+  // ─── Manutenção Predial (porta do gentepole_admin) ────────────────────────
+
+  Future<Map<String, dynamic>?> buscarSolicitacaoPorId(int id) async {
+    final r = await _client.from('solicitacoes').select().eq('id', id).maybeSingle();
+    return r == null ? null : Map<String, dynamic>.from(r);
+  }
+
+  Future<List<Map<String, dynamic>>> listarSolicitacaoEtapasDoTipo(String tipo) async {
+    final r = await _client
+        .from('solicitacao_etapas')
+        .select()
+        .eq('tipo', tipo)
+        .eq('ativo', true)
+        .order('ordem')
+        .order('id');
+    return List<Map<String, dynamic>>.from(r as List);
+  }
+
+  Future<List<Map<String, dynamic>>> listarPropostasSolicitacao(int solicitacaoId) async {
+    final r = await _client
+        .from('solicitacao_propostas')
+        .select()
+        .eq('solicitacao_id', solicitacaoId)
+        .order('criado_em');
+    return List<Map<String, dynamic>>.from(r as List);
+  }
+
+  Future<Map<int, List<Map<String, dynamic>>>> listarPropostasDeSolicitacoes(List<int> ids) async {
+    if (ids.isEmpty) return {};
+    final r = await _client
+        .from('solicitacao_propostas')
+        .select()
+        .inFilter('solicitacao_id', ids)
+        .order('criado_em');
+    final out = <int, List<Map<String, dynamic>>>{};
+    for (final p in r as List) {
+      final m = p as Map<String, dynamic>;
+      out.putIfAbsent(m['solicitacao_id'] as int, () => []).add(m);
+    }
+    return out;
+  }
+
+  /// O solicitante aceita (a outra opção é encerrada) a proposta escolhida.
+  Future<void> responderPropostaSolicitacao(int propostaId, {required bool aceita, String? motivo}) async {
+    await _client.rpc('app_responder_proposta', params: {
+      'p_id': propostaId,
+      'p_aceita': aceita,
+      'p_motivo': motivo,
+    });
+  }
+
+  /// O solicitante rejeita todas as opções em aberto de uma vez (motivo obrigatório).
+  Future<void> rejeitarPropostasSolicitacao(int solicitacaoId, String motivo) async {
+    await _client.rpc('app_rejeitar_propostas', params: {
+      'p_solicitacao_id': solicitacaoId,
+      'p_motivo': motivo,
+    });
+  }
+
+  /// Avalia o serviço encerrado (1 a 5 estrelas + comentário opcional).
+  Future<void> avaliarSolicitacao(int id, {required int nota, String? comentario}) async {
+    await _client.rpc('app_avaliar_solicitacao', params: {
+      'p_id': id,
+      'p_nota': nota,
+      'p_comentario': comentario,
+    });
+  }
+
+  /// Manutenções prediais encerradas que o solicitante ainda não avaliou
+  /// (card do feed e trava de nova solicitação).
+  Future<List<Map<String, dynamic>>> listarManutencoesParaAvaliar() async {
+    final colab = colaboradorAtual;
+    if (colab == null) return [];
+    final r = await _client
+        .from('solicitacoes')
+        .select()
+        .eq('aberto_por_id', colab.id)
+        .eq('tipo', 'manutencao_predial')
+        .eq('status', 'concluido')
+        .isFilter('avaliacao_nota', null)
+        .order('atualizado_em');
+    return List<Map<String, dynamic>>.from(r as List);
   }
 
   /// O solicitante escolhe Frete ou Uber Flash (cotação informada pelo
@@ -10491,18 +10682,30 @@ class ApiService {
   /// 'acao-chamado-usuario'): 'responder' (→ Em Andamento), 'validar' (→ Em
   /// Andamento), 'reprovar' (→ Em Correção, com motivo) ou 'agendar' (data
   /// limite; o card não muda de coluna). Retorna o novo estado (null ao agendar).
-  Future<String?> acaoChamadoTI({
+  /// [anexos] valem só para 'responder' e 'reprovar'; viram links no comentário.
+  Future<({String? estado, List<Map<String, String>> anexos})> acaoChamadoTI({
     required int workItemId,
     required String acao,
     String? texto,
     DateTime? data,
+    List<({Uint8List bytes, String nome})> anexos = const [],
   }) async {
+    final anexosUp = <Map<String, String>>[];
+    for (final a in anexos) {
+      final path = '${DateTime.now().millisecondsSinceEpoch}_${anexosUp.length}_${a.nome}';
+      await _client.storage.from('ti-chamados-anexos').uploadBinary(path, a.bytes);
+      anexosUp.add({
+        'url': _client.storage.from('ti-chamados-anexos').getPublicUrl(path),
+        'nome': a.nome,
+      });
+    }
     final res = await _client.functions.invoke(
       'acao-chamado-usuario',
       body: {
         'workItemId': workItemId,
         'acao': acao,
         'autorNome': colaboradorAtual?.nome ?? 'Colaborador',
+        if (anexosUp.isNotEmpty) 'anexos': anexosUp,
         if (texto != null && texto.trim().isNotEmpty) 'texto': texto.trim(),
         if (data != null)
           'data':
@@ -10513,7 +10716,7 @@ class ApiService {
     if (dados == null || dados['ok'] != true) {
       throw Exception(dados?['error'] ?? 'Erro ao enviar');
     }
-    return dados['estado'] as String?;
+    return (estado: dados['estado'] as String?, anexos: anexosUp);
   }
 
   /// Ids (Azure work item) dos chamados já avaliados — usado pra saber

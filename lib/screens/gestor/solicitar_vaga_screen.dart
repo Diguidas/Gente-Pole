@@ -69,6 +69,7 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
   // Etapa 3: chamado de TI. null = ainda não respondido (obrigatório
   // responder Sim/Não em cada pergunta antes de poder enviar).
   bool _mostrarEtapa3 = false;
+  bool _chamadoTiAtivo = false;
   bool? _abrirChamadoTI;
   bool? _precisaUsuarioRede;
   ColaboradorModel? _acessoIgualColaborador;
@@ -80,6 +81,9 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
   void initState() {
     super.initState();
     _carregarTemplates();
+    _api.tiVagaChamadoAtivo().then((v) {
+      if (mounted) setState(() => _chamadoTiAtivo = v);
+    });
     _carregarFiliais();
     _carregarCentrosCusto();
   }
@@ -1335,7 +1339,13 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
                         _liderancaSelecionada.values.every((v) => v == null)) ||
                     _filialSelecionada == null
                 ? null
-                : () => setState(() => _mostrarEtapa3 = true),
+                : () async {
+                    if (_chamadoTiAtivo) {
+                      setState(() => _mostrarEtapa3 = true);
+                    } else {
+                      await _enviar();
+                    }
+                  },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.magenta,
               disabledBackgroundColor: AppColors.cinzaTexto.withOpacity(0.3),
@@ -1347,7 +1357,7 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
                   ? (_quantidade > 1
                       ? 'Selecione $_quantidade colaboradores a substituir'
                       : 'Selecione quem será substituído')
-                  : 'Continuar',
+                  : (_chamadoTiAtivo ? 'Continuar' : 'Enviar solicitação'),
               style: GoogleFonts.poppins(
                   fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white),
               maxLines: 1,

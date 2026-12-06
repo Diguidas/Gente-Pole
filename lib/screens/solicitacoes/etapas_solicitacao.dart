@@ -51,6 +51,7 @@ const Map<String, String> rotulosTiposSolicitacao = {
   'cracha': 'Crachá',
   'reembolso_sesmt': 'Reembolso SESMT',
   'moveis_administrativos': 'Móveis Administrativos',
+  'manutencao_predial': 'Manutenção Predial',
   'rota': 'Rota',
   'swile': 'Swile',
   'treinamento': 'Treinamento',

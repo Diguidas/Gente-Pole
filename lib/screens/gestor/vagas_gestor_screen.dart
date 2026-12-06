@@ -370,7 +370,7 @@ class _TabMinhasVagas extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        v.titulo,
+                        'Vaga Nº ${v.id} · ${v.titulo}',
                         style: GoogleFonts.poppins(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
@@ -441,6 +441,20 @@ class _TabMinhasVagas extends StatelessWidget {
                     ),
                   ),
                 ],
+                const SizedBox(height: 6),
+                TextButton.icon(
+                  onPressed: () => _mostrarDetalhesVaga(context, v, labelStatus),
+                  icon: const Icon(Icons.description_outlined, size: 16),
+                  label: Text('Ver detalhes e template da vaga',
+                      style: GoogleFonts.poppins(
+                          fontSize: 12, fontWeight: FontWeight.w600)),
+                  style: TextButton.styleFrom(
+                      foregroundColor: AppColors.magenta,
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      alignment: Alignment.centerLeft),
+                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -547,3 +561,77 @@ class _TabMinhasVagas extends StatelessWidget {
   }
 }
 
+
+// ─── Detalhes da vaga (como foi aberta + descrição do template) ──────────────
+
+Future<void> _mostrarDetalhesVaga(BuildContext context, VagaModel v, String status) {
+  String p(int n) => n.toString().padLeft(2, '0');
+  final c = v.createdAt.toLocal();
+  final horario = [v.horarioEntrada ?? '', v.horarioSaida ?? '']
+      .where((h) => h.isNotEmpty)
+      .join(' às ');
+  final linhas = <(String, String)>[
+    ('Status', status),
+    ('Setor', v.departamento ?? ''),
+    ('Localidade', v.localidade ?? ''),
+    ('Tipo de contrato', v.tipoContrato),
+    ('Motivo', v.colaboradorSubstituidoId != null ? 'Substituição' : 'Aumento de quadro'),
+    ('Quantidade de vagas', '${v.quantidadeVagas}'),
+    ('Horário', horario),
+    ('Centro de custo', v.centroCusto ?? ''),
+    ('Aberta por', v.requisitanteNome ?? ''),
+    ('Aberta em', '${p(c.day)}/${p(c.month)}/${c.year} às ${p(c.hour)}:${p(c.minute)}'),
+    ('Teste prático', v.testePratico ? 'Sim' : 'Não'),
+    ('Sigilosa', v.sigilosa ? 'Sim' : 'Não'),
+  ].where((l) => l.$2.isNotEmpty).toList();
+  final descricao = (v.descricao ?? '').trim();
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+    builder: (ctx) => DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.8,
+      maxChildSize: 0.95,
+      builder: (_, scroll) => ListView(
+        controller: scroll,
+        padding: const EdgeInsets.all(20),
+        children: [
+          Text('Vaga Nº ${v.id} · ${v.titulo}',
+              style: GoogleFonts.poppins(
+                  fontSize: 16, fontWeight: FontWeight.w700, color: AppColors.dark)),
+          const SizedBox(height: 14),
+          for (final l in linhas)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(l.$1,
+                    style: GoogleFonts.poppins(fontSize: 11, color: AppColors.cinzaTexto)),
+                SelectableText(l.$2,
+                    style: GoogleFonts.poppins(
+                        fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.dark)),
+              ]),
+            ),
+          if (descricao.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text('Template / descrição da vaga',
+                style: GoogleFonts.poppins(
+                    fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.dark)),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE2E8F0))),
+              child: SelectableText(descricao,
+                  style: GoogleFonts.poppins(
+                      fontSize: 12.5, height: 1.5, color: AppColors.dark)),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
