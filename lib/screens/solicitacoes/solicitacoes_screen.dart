@@ -77,13 +77,13 @@ const Map<String, IconData> _iconeTipoSolicitacao = {
 
 // Tipos que aparecem no grid de "novo pedido" — igual ao web
 // (solicitacoes_colab_screen.dart). Adesão de Benefício é exclusiva de líder
-// (abre pela tela de Solicitações do gestor).
+// (abre pela tela de Solicitações do gestor). Rota: só o gestor abre (Facilites);
+// continua nos rótulos acima para aparecer no histórico de quem já abriu.
 const List<String> _tiposAbriveis = [
   'comunicado_interno',
   'incentivo_educacional',
   'cracha',
   'treinamento',
-  'rota',
 ];
 
 bool _pareceUrl(String v) => v.startsWith('http://') || v.startsWith('https://');
