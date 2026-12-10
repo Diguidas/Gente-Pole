@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/app_theme.dart';
+import '../../core/mascara_real.dart';
 import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
 import '../gestor/solicitacoes_gestor_formularios.dart' show DialogUber;
@@ -781,8 +782,9 @@ class _SolicitacoesScreenState extends State<SolicitacoesScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(
               controller: valorCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(hintText: 'Valor extra'),
+              keyboardType: TextInputType.number,
+              inputFormatters: const [MascaraReal()],
+              decoration: const InputDecoration(hintText: 'Valor extra (R\$ 0,00)'),
             ),
             const SizedBox(height: 8),
             TextField(
@@ -806,7 +808,7 @@ class _SolicitacoesScreenState extends State<SolicitacoesScreen> {
     final col = _api.colaboradorAtual;
     await _api.adicionarNotaSolicitacao(
       solicitacaoId: s['id'] as int,
-      texto: '[Valor extra solicitado] R\$ ${valorCtrl.text.trim()}'
+      texto: '[Valor extra solicitado] ${valorCtrl.text.trim()}'
           '${motivoCtrl.text.trim().isNotEmpty ? ' — ${motivoCtrl.text.trim()}' : ''}',
       autorNome: col?.nome,
     );
@@ -1100,15 +1102,35 @@ class _DialogComunicadoInternoState extends State<_DialogComunicadoInterno> {
   final _objetivoCtrl = TextEditingController();
   final _textoCtrl = TextEditingController();
   final _obsCtrl = TextEditingController();
+  final _whatsCtrl = TextEditingController();
   bool _enviando = false;
   String? _erro;
+
+  @override
+  void initState() {
+    super.initState();
+    // Já preenche com o WhatsApp informado na última vez.
+    widget.api.buscarMeuWhatsapp().then((t) {
+      if (mounted && t != null && _whatsCtrl.text.isEmpty) {
+        setState(() => _whatsCtrl.text = _formatarWhats(t));
+      }
+    });
+  }
 
   @override
   void dispose() {
     _objetivoCtrl.dispose();
     _textoCtrl.dispose();
     _obsCtrl.dispose();
+    _whatsCtrl.dispose();
     super.dispose();
+  }
+
+  String _formatarWhats(String d) {
+    final n = d.replaceAll(RegExp(r'\D'), '');
+    if (n.length == 11) return '(${n.substring(0, 2)}) ${n.substring(2, 7)}-${n.substring(7)}';
+    if (n.length == 10) return '(${n.substring(0, 2)}) ${n.substring(2, 6)}-${n.substring(6)}';
+    return d;
   }
 
   Future<void> _enviar() async {
@@ -1116,17 +1138,27 @@ class _DialogComunicadoInternoState extends State<_DialogComunicadoInterno> {
       setState(() => _erro = 'Selecione o tipo e informe o objetivo.');
       return;
     }
+    final whats = _whatsCtrl.text.replaceAll(RegExp(r'\D'), '');
+    if (whats.length < 10 || whats.length > 13) {
+      setState(() => _erro = 'Informe o WhatsApp com DDD (ex.: (47) 99999-9999).');
+      return;
+    }
     setState(() {
       _enviando = true;
       _erro = null;
     });
     try {
+      // Guarda para as próximas solicitações; se falhar, não impede o envio do pedido.
+      try {
+        await widget.api.salvarMeuWhatsapp(whats);
+      } catch (_) {}
       await widget.api.criarSolicitacao(
         tipo: 'comunicado_interno',
         payload: {
           'Solicitante': widget.colab.nome,
           'Matrícula': widget.colab.matricula,
           'Cargo': widget.colab.cargo,
+          'WhatsApp': _formatarWhats(whats),
           'Tipo': _tiposComunicado[_tipo],
           'Objetivo': _objetivoCtrl.text.trim(),
           'Texto que acompanha': _textoCtrl.text.trim(),
@@ -1171,6 +1203,14 @@ class _DialogComunicadoInternoState extends State<_DialogComunicadoInterno> {
         CampoRotulado(
           label: 'Qual o objetivo do material?',
           child: TextField(controller: _objetivoCtrl, maxLines: 2, decoration: decoracaoCampo()),
+        ),
+        CampoRotulado(
+          label: 'Seu WhatsApp (a Comunicação fala com você por aqui; fica salvo)',
+          child: TextField(
+            controller: _whatsCtrl,
+            keyboardType: TextInputType.phone,
+            decoration: decoracaoCampo(hint: '(47) 99999-9999'),
+          ),
         ),
         CampoRotulado(
           label: 'Qual texto acompanhará o material?',
@@ -1487,8 +1527,7 @@ class _DialogRotaState extends State<DialogRota> {
       setState(() => _erro = 'Preencha origem, destino, justificativa e conta razão.');
       return;
     }
-    final valorRecolhimento = double.tryParse(
-        _valorRecolhimentoCtrl.text.trim().replaceAll(',', '.'));
+    final valorRecolhimento = MascaraReal.lerReais(_valorRecolhimentoCtrl.text);
     if (_recolhimentoValor &&
         (valorRecolhimento == null || valorRecolhimento <= 0)) {
       setState(() => _erro = 'Informe o valor a ser recolhido.');
@@ -1536,7 +1575,7 @@ class _DialogRotaState extends State<DialogRota> {
           'Recolhimento de valor': _recolhimentoValor ? 'Sim' : 'Não',
           if (_recolhimentoValor)
             'Valor a recolher':
-                'R\$ ${valorRecolhimento!.toStringAsFixed(2).replaceAll('.', ',')}',
+                MascaraReal.formatarReais(valorRecolhimento!),
           'Justificativa': _justificativaCtrl.text.trim(),
         },
         abertoPorId: widget.colab.id,
@@ -1624,12 +1663,12 @@ class _DialogRotaState extends State<DialogRota> {
         ),
         if (_recolhimentoValor)
           CampoRotulado(
-            label: 'Valor a ser recolhido (R\$)',
+            label: 'Valor a ser recolhido',
             child: TextField(
               controller: _valorRecolhimentoCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: decoracaoCampo(hint: '0,00'),
+              keyboardType: TextInputType.number,
+              inputFormatters: const [MascaraReal()],
+              decoration: decoracaoCampo(hint: 'R\$ 0,00'),
             ),
           ),
         CampoRotulado(label: 'Justificativa', child: TextField(controller: _justificativaCtrl, maxLines: 2, decoration: decoracaoCampo())),

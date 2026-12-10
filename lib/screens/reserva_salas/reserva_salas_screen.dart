@@ -730,7 +730,7 @@ class _DialogReservaState extends State<_DialogReserva> {
         ),
       ]),
       Row(children: [
-        _legendaItem(const Color(0xFFE2E8F0), 'Ocupado'),
+        _legendaItem(const Color(0xFFE2E8F0), 'Ocupado (mostra quem reservou)'),
         const SizedBox(width: 16),
         _legendaItem(Colors.white, 'Livre', comBorda: true),
         const SizedBox(width: 16),
@@ -744,49 +744,9 @@ class _DialogReservaState extends State<_DialogReserva> {
           height: 320,
           child: Scrollbar(
             controller: _agendaScrollCtrl,
-            child: ListView.builder(
+            child: SingleChildScrollView(
               controller: _agendaScrollCtrl,
-              itemCount: _agendaTotalSlots,
-              itemBuilder: (_, i) {
-                final ocupado = _slotOcupado(i);
-                final selecionado = _slotInicio != null &&
-                    _slotFim != null &&
-                    i >= _slotInicio! &&
-                    i <= _slotFim!;
-                final inicioSelecao = _slotInicio == i && _slotFim == null;
-                final minutoInicio = _agendaInicioMin + i * _agendaSlotMin;
-                final label =
-                    '${(minutoInicio ~/ 60).toString().padLeft(2, '0')}:${(minutoInicio % 60).toString().padLeft(2, '0')}';
-                final cor = ocupado
-                    ? const Color(0xFFE2E8F0)
-                    : (selecionado || inicioSelecao)
-                        ? _corSalas
-                        : Colors.white;
-                return GestureDetector(
-                  onTap: () => _tocarSlot(i),
-                  child: Container(
-                    height: 30,
-                    margin: const EdgeInsets.only(bottom: 2),
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    decoration: BoxDecoration(
-                      color: cor,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: ocupado ? const Color(0xFFE2E8F0) : const Color(0xFFCBD5E1)),
-                    ),
-                    alignment: Alignment.centerLeft,
-                    child: Text(label,
-                        style: GoogleFonts.poppins(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: ocupado
-                              ? AppColors.cinzaTexto
-                              : (selecionado || inicioSelecao)
-                                  ? Colors.white
-                                  : AppColors.dark,
-                        )),
-                  ),
-                );
-              },
+              child: Column(children: _linhasDaAgenda()),
             ),
           ),
         ),
@@ -802,6 +762,118 @@ class _DialogReservaState extends State<_DialogReserva> {
         ),
       ]),
     ]);
+  }
+
+  String _hhmm(int minutos) =>
+      '${(minutos ~/ 60).toString().padLeft(2, '0')}:${(minutos % 60).toString().padLeft(2, '0')}';
+
+  /// Reserva que ocupa este bloco de 30 min (null se estiver livre).
+  Map<String, dynamic>? _reservaDoSlot(int slotIndex) {
+    final inicio = _agendaInicioMin + slotIndex * _agendaSlotMin;
+    final fim = inicio + _agendaSlotMin;
+    for (final r in _reservasDoDia) {
+      final ri = _minutosFromHHMMSS(r['hora_inicio'] as String);
+      final rf = _minutosFromHHMMSS(r['hora_fim'] as String);
+      if (ri < fim && rf > inicio) return r;
+    }
+    return null;
+  }
+
+  /// Agenda do dia em linhas: horário livre = uma linha clicável; reserva = UMA linha só
+  /// (mesmo que dure várias horas), com quem reservou, o setor e o título.
+  List<Widget> _linhasDaAgenda() {
+    final linhas = <Widget>[];
+    var i = 0;
+    while (i < _agendaTotalSlots) {
+      final r = _reservaDoSlot(i);
+      if (r == null) {
+        linhas.add(_linhaLivre(i));
+        i++;
+        continue;
+      }
+      // Junta os blocos seguidos da mesma reserva numa linha só.
+      final id = r['id'];
+      var j = i;
+      while (j + 1 < _agendaTotalSlots && _reservaDoSlot(j + 1)?['id'] == id) {
+        j++;
+      }
+      linhas.add(_linhaReserva(r, i));
+      i = j + 1;
+    }
+    return linhas;
+  }
+
+  Widget _rotuloHora(int minutos) => SizedBox(
+        width: 52,
+        child: Text(_hhmm(minutos),
+            style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.cinzaTexto)),
+      );
+
+  Widget _linhaLivre(int i) {
+    final selecionado = _slotInicio != null && i >= _slotInicio! && i <= (_slotFim ?? _slotInicio!);
+    final min = _agendaInicioMin + i * _agendaSlotMin;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(children: [
+        _rotuloHora(min),
+        Expanded(
+          child: GestureDetector(
+            onTap: () => _tocarSlot(i),
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              alignment: Alignment.centerLeft,
+              decoration: BoxDecoration(
+                color: selecionado ? _corSalas : Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: selecionado ? _corSalas : const Color(0xFFE2E8F0)),
+              ),
+              child: Text(selecionado ? 'Selecionado' : 'Livre',
+                  style: GoogleFonts.poppins(
+                      fontSize: 12, color: selecionado ? Colors.white : AppColors.cinzaTexto)),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _linhaReserva(Map<String, dynamic> r, int primeiroSlot) {
+    final nome = (r['colaborador_nome'] ?? '').toString();
+    final setor = (r['colaborador_setor'] ?? '').toString();
+    final titulo = (r['titulo'] ?? '').toString();
+    final ini = _hhmm(_minutosFromHHMMSS(r['hora_inicio'] as String));
+    final fim = _hhmm(_minutosFromHHMMSS(r['hora_fim'] as String));
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        SizedBox(
+          width: 52,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(ini,
+                style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w600, color: AppColors.cinzaTexto)),
+            Text(fim, style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.cinzaTexto)),
+          ]),
+        ),
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${titulo.isEmpty ? 'Reservado' : titulo} · $ini às $fim',
+                  style: GoogleFonts.poppins(fontSize: 12.5, fontWeight: FontWeight.w700, color: AppColors.dark)),
+              Text(nome.isEmpty ? '—' : nome,
+                  style: GoogleFonts.poppins(fontSize: 12, color: AppColors.dark)),
+              if (setor.isNotEmpty)
+                Text(setor, style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.cinzaTexto)),
+            ]),
+          ),
+        ),
+      ]),
+    );
   }
 
   Widget _legendaItem(Color cor, String label, {bool comBorda = false}) {

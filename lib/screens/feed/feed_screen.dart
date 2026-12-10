@@ -23,6 +23,7 @@ import 'package:gentepole/screens/pesquisa/pesquisa_list_screen.dart';
 import 'package:gentepole/screens/pesquisa/pesquisa_resposta_screen.dart';
 import 'package:gentepole/screens/ti/chamados_ti_screen.dart';
 import 'package:gentepole/screens/solicitacoes/etapas_solicitacao.dart' show rotulosTiposSolicitacao;
+import 'package:gentepole/screens/solicitacoes/solicitacoes_screen.dart' show SolicitacoesScreen;
 import 'package:gentepole/services/api_service.dart';
 import 'package:gentepole/widgets/enquete_card.dart';
 import 'package:gentepole/widgets/banner_destino.dart';
@@ -140,6 +141,7 @@ class _FeedScreenState extends State<FeedScreen> {
     _carregarPendenciasChamadoTi();
     _carregarSolicitacoesParaValidar();
     _carregarManutencoesParaAvaliar();
+    _carregarNotasSolicitacoes();
     _carregarVisitasChegaram();
     _scrollCtrl.addListener(_onScroll);
     feedTopoSinal.addListener(_voltarAoTopo);
@@ -545,6 +547,65 @@ class _FeedScreenState extends State<FeedScreen> {
       if (!mounted) return;
       setState(() => _pendenciasChamadoTi = p);
     } catch (_) {}
+  }
+
+  // Anotações novas que alguém escreveu nas solicitações do colaborador: card no feed até ele abrir.
+  List<Map<String, dynamic>> _notasSolicitacoes = [];
+
+  Future<void> _carregarNotasSolicitacoes() async {
+    try {
+      final l = await _api.listarNotasNovasMinhasSolicitacoes();
+      if (!mounted) return;
+      setState(() => _notasSolicitacoes = l);
+    } catch (_) {}
+  }
+
+  Future<void> _abrirNotaSolicitacao(Map<String, dynamic> n) async {
+    // Abrir o card dá a anotação como vista (some daqui e do sino).
+    setState(() => _notasSolicitacoes.removeWhere((e) => e['chave'] == n['chave']));
+    _api.dispensarNotificacao(n['chave'] as String);
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const SolicitacoesScreen()),
+    );
+    _carregarNotasSolicitacoes();
+  }
+
+  Widget _buildNotaSolicitacaoCard(Map<String, dynamic> n) {
+    const cor = Color(0xFF7C3AED);
+    final tipo = rotulosTiposSolicitacao[n['tipo']] ?? '${n['tipo']}';
+    return GestureDetector(
+      onTap: () => _abrirNotaSolicitacao(n),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: cor.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: cor.withOpacity(0.4)),
+        ),
+        child: Row(children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: cor.withOpacity(0.15), borderRadius: BorderRadius.circular(12)),
+            child: const Icon(Icons.chat_bubble_outline_rounded, color: cor),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Nova mensagem na sua solicitação',
+                  style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
+              const SizedBox(height: 2),
+              Text('$tipo (nº ${n['codigo']}) · ${n['autor'] ?? ''}: ${n['texto']}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
+            ]),
+          ),
+          const Icon(Icons.chevron_right_rounded, color: cor),
+        ]),
+      ),
+    );
   }
 
   // Solicitações que entraram num passo "com validação": o card fica no feed até o
@@ -1857,6 +1918,7 @@ class _FeedScreenState extends State<FeedScreen> {
       for (final p in _pendenciasChamadoTi) _buildChamadoTiPendenciaCard(p),
       for (final s in _solicitacoesParaValidar) _buildSolicitacaoValidarCard(s),
       for (final s in _manutencoesParaAvaliar) _buildManutencaoAvaliarCard(s),
+      for (final n in _notasSolicitacoes) _buildNotaSolicitacaoCard(n),
       if (_chamadosParaAvaliar.isNotEmpty) _buildChamadoTiAvaliarCard(),
       if (_pesquisaExperienciaPendente != null)
         _buildPesquisaExperienciaCard(),

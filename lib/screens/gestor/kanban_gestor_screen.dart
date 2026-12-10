@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/app_theme.dart';
+import '../../core/mascara_real.dart';
 import '../../models/vaga_model.dart';
 import '../../services/api_service.dart';
 import 'candidatura_chat_sheet.dart';
@@ -373,7 +374,7 @@ class _KanbanGestorScreenState extends State<KanbanGestorScreen> {
                   if (c.salarioEsperado != null) ...[
                     const SizedBox(width: 12),
                     _infoChip(Icons.attach_money_rounded,
-                        'R\$ ${c.salarioEsperado!.toStringAsFixed(0)}'),
+                        MascaraReal.formatarReais(c.salarioEsperado!)),
                   ],
                 ],
               ),
@@ -990,7 +991,7 @@ class _FichaCandidatoDialogState extends State<_FichaCandidatoDialog> {
                           : c.candidatoCidade!),
                 if (c.salarioEsperado != null)
                   _chipFicha(Icons.attach_money_rounded,
-                      'R\$ ${c.salarioEsperado!.toStringAsFixed(0)}'),
+                      MascaraReal.formatarReais(c.salarioEsperado!)),
               ]),
               const Divider(height: 24),
               Text('Pareceres',

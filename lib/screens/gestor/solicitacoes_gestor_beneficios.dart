@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/app_theme.dart';
+import '../../core/mascara_real.dart';
 import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
 import '../../widgets/app_bar_gradiente.dart';
@@ -551,7 +552,8 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
                 width: 150,
                 child: TextField(
                   controller: l.apontamento[k],
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  keyboardType: TextInputType.number,
+                  inputFormatters: const [MascaraReal()],
                   decoration: decoracaoCampo(hint: '$k (R\$)'),
                   onChanged: (_) => setState(() {}),
                 ),
@@ -560,7 +562,8 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
         else
           TextField(
             controller: l.valor,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            keyboardType: TextInputType.number,
+            inputFormatters: const [MascaraReal()],
             decoration: decoracaoCampo(hint: 'Valor (R\$) *'),
             onChanged: (_) => setState(() {}),
           ),

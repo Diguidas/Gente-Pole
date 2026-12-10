@@ -142,8 +142,31 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
         .where((c) =>
             !c.origemRequisitante ||
             ApiService.normalizarFuncao(c.cargo) == funcaoTemplate);
-    if (setorVaga == null || setorVaga.isEmpty) return lista.toList();
-    return lista.where((c) => c.setor == setorVaga).toList();
+    final base = (setorVaga == null || setorVaga.isEmpty)
+        ? lista.toList()
+        : lista.where((c) => c.setor == setorVaga).toList();
+    // Quem o gestor achou na busca geral (fora da lista do setor).
+    final ids = {for (final c in base) c.id};
+    return [...base, ..._extras.where((c) => !ids.contains(c.id))];
+  }
+
+  // Colaboradores achados pela busca geral (última instância, quando não estão na lista do setor).
+  final List<ColaboradorModel> _extras = [];
+
+  bool _estaSelecionado(ColaboradorModel c) => _quantidade > 1
+      ? _substitutos.any((s) => s.id == c.id)
+      : _colaboradorSubstituido?.id == c.id;
+
+  void _alternarSubstituto(ColaboradorModel c) {
+    if (_quantidade > 1) {
+      if (_substitutos.any((s) => s.id == c.id)) {
+        _substitutos.removeWhere((s) => s.id == c.id);
+      } else if (_substitutos.length < _quantidade) {
+        _substitutos.add(c);
+      }
+    } else {
+      _colaboradorSubstituido = _colaboradorSubstituido?.id == c.id ? null : c;
+    }
   }
 
   Future<void> _carregarEquipe() async {
@@ -201,32 +224,126 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
   }
 
   Future<void> _abrirSeletorSubstitutos() async {
-    final lista = _equipeDoSetorDaVaga;
+    var filtro = '';
+    var buscaGeral = '';
+    var buscando = false;
+    var achados = <ColaboradorModel>[];
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setStateDialog) {
+        final lista = _equipeDoSetorDaVaga
+            .where((c) =>
+                filtro.isEmpty ||
+                '${c.nome} ${c.matricula}'.toLowerCase().contains(filtro.toLowerCase()))
+            .toList();
+        Future<void> buscarGeral() async {
+          setStateDialog(() => buscando = true);
+          try {
+            achados = await ApiService().buscarColaboradoresParaSubstituicao(buscaGeral);
+          } catch (_) {
+            achados = [];
+          }
+          setStateDialog(() => buscando = false);
+        }
+
+        final qtdSel = _quantidade > 1 ? _substitutos.length : (_colaboradorSubstituido == null ? 0 : 1);
         return AlertDialog(
-          title: Text('Colaboradores a substituir',
+          title: Text(_quantidade > 1 ? 'Colaboradores a substituir' : 'Colaborador a substituir',
               style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 16)),
           content: SizedBox(
             width: 380,
-            height: 380,
+            height: 480,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${_substitutos.length} de $_quantidade selecionados',
-                    style: GoogleFonts.poppins(
-                        fontSize: 12, color: AppColors.cinzaTexto)),
+                Text('$qtdSel de $_quantidade selecionados',
+                    style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
+                const SizedBox(height: 8),
+                TextField(
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    prefixIcon: Icon(Icons.search, size: 18),
+                    hintText: 'Pesquisar por nome ou matrícula',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (v) => setStateDialog(() => filtro = v.trim()),
+                ),
                 const SizedBox(height: 8),
                 Expanded(
                   child: ListView.separated(
-                    itemCount: lista.length,
+                    itemCount: lista.length + 1,
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (_, i) {
+                      if (i == lista.length) {
+                        // Última instância: busca em todos os colaboradores (qualquer setor, inclusive desligados).
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Não achou? Busque entre todos os colaboradores',
+                                  style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600)),
+                              const SizedBox(height: 6),
+                              Row(children: [
+                                Expanded(
+                                  child: TextField(
+                                    decoration: const InputDecoration(
+                                      isDense: true,
+                                      hintText: 'Nome ou matrícula (mín. 2 letras)',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    onChanged: (v) => buscaGeral = v,
+                                    onSubmitted: (_) => buscarGeral(),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                ElevatedButton(
+                                  onPressed: buscando ? null : buscarGeral,
+                                  child: buscando
+                                      ? const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(strokeWidth: 2))
+                                      : const Text('Buscar'),
+                                ),
+                              ]),
+                              for (final c in achados)
+                                ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text(
+                                      '${c.cargo != null && c.cargo!.isNotEmpty ? '${c.nome} – ${c.cargo}' : c.nome}${c.demitido ? ' (desligado)' : ''}',
+                                      style: GoogleFonts.poppins(fontSize: 13)),
+                                  subtitle: Text('${c.setor ?? ''} · mat. ${c.matricula}',
+                                      style: GoogleFonts.poppins(fontSize: 11)),
+                                  trailing: const Icon(Icons.add_circle_outline),
+                                  onTap: (_quantidade > 1 &&
+                                          _substitutos.length >= _quantidade &&
+                                          !_estaSelecionado(c))
+                                      ? null
+                                      : () {
+                                          setStateDialog(() {
+                                            if (!_extras.any((e) => e.id == c.id)) _extras.add(c);
+                                            if (!_estaSelecionado(c)) {
+                                              if (_quantidade > 1) {
+                                                _substitutos.add(c);
+                                              } else {
+                                                _colaboradorSubstituido = c;
+                                              }
+                                            }
+                                            achados = [];
+                                          });
+                                          if (mounted) setState(() {});
+                                        },
+                                ),
+                            ],
+                          ),
+                        );
+                      }
                       final c = lista[i];
-                      final selecionado = _substitutos.any((s) => s.id == c.id);
+                      final selecionado = _estaSelecionado(c);
                       final desabilitado =
-                          !selecionado && _substitutos.length >= _quantidade;
+                          _quantidade > 1 && !selecionado && _substitutos.length >= _quantidade;
                       return CheckboxListTile(
                         dense: true,
                         value: selecionado,
@@ -235,11 +352,10 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
                             ? null
                             : (_) {
                                 setStateDialog(() {
-                                  if (selecionado) {
-                                    _substitutos
-                                        .removeWhere((s) => s.id == c.id);
+                                  if (_quantidade == 1 && !selecionado) {
+                                    _colaboradorSubstituido = c;
                                   } else {
-                                    _substitutos.add(c);
+                                    _alternarSubstituto(c);
                                   }
                                 });
                                 if (mounted) setState(() {});
@@ -249,9 +365,7 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
                             '${c.cargo != null && c.cargo!.isNotEmpty ? '${c.nome} – ${c.cargo}' : c.nome}${c.demitido ? ' (desligado)' : ''}',
                             style: GoogleFonts.poppins(
                                 fontSize: 13,
-                                color: desabilitado
-                                    ? AppColors.cinzaTexto
-                                    : AppColors.dark)),
+                                color: desabilitado ? AppColors.cinzaTexto : AppColors.dark)),
                       );
                     },
                   ),
@@ -263,8 +377,7 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
             ElevatedButton(
               onPressed: () => Navigator.pop(ctx),
               style: ElevatedButton.styleFrom(backgroundColor: AppColors.magenta),
-              child:
-                  Text('Concluir', style: GoogleFonts.poppins(color: Colors.white)),
+              child: Text('Concluir', style: GoogleFonts.poppins(color: Colors.white)),
             ),
           ],
         );
@@ -321,6 +434,8 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
     }
     if (_precisaOffice365 == null) return false;
     if (_precisaMaquina == null) return false;
+    // Máquina: a observação (dados da máquina etc.) é obrigatória.
+    if (_precisaMaquina == true && _observacaoTICtrl.text.trim().isEmpty) return false;
     return true;
   }
 
@@ -996,19 +1111,7 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
               padding: EdgeInsets.all(16),
               child: CircularProgressIndicator(color: AppColors.magenta),
             ))
-          else if (_equipeDoSetorDaVaga.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                'Nenhum colaborador encontrado no setor desta vaga.',
-                style: GoogleFonts.poppins(fontSize: 13, color: AppColors.cinzaTexto),
-              ),
-            )
-          else if (_quantidade > 1)
+          else
             InkWell(
               borderRadius: BorderRadius.circular(14),
               onTap: _abrirSeletorSubstitutos,
@@ -1019,23 +1122,25 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
                 decoration: BoxDecoration(
                   color: Colors.white,
                   border: Border.all(
-                    color: _substitutos.isNotEmpty
+                    color: (_quantidade > 1 ? _substitutos.isNotEmpty : _colaboradorSubstituido != null)
                         ? AppColors.magenta
                         : const Color(0xFFE5E7EB),
-                    width: _substitutos.isNotEmpty ? 1.5 : 1,
+                    width: (_quantidade > 1 ? _substitutos.isNotEmpty : _colaboradorSubstituido != null) ? 1.5 : 1,
                   ),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Row(children: [
                   Expanded(
                     child: Text(
-                      _substitutos.isEmpty
-                          ? 'Selecione...'
-                          : _substitutos.map((c) => c.nome).join(', '),
+                      _equipeDoSetorDaVaga.isEmpty && _substitutos.isEmpty && _colaboradorSubstituido == null
+                          ? 'Ninguém na lista do setor — toque para buscar'
+                          : (_quantidade > 1
+                              ? (_substitutos.isEmpty ? 'Selecione...' : _substitutos.map((c) => c.nome).join(', '))
+                              : (_colaboradorSubstituido == null ? 'Selecione...' : _colaboradorSubstituido!.nome)),
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.poppins(
                           fontSize: 13,
-                          color: _substitutos.isEmpty
+                          color: (_quantidade > 1 ? _substitutos.isEmpty : _colaboradorSubstituido == null)
                               ? AppColors.cinzaTexto
                               : AppColors.dark),
                     ),
@@ -1043,49 +1148,6 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
                   const Icon(Icons.arrow_drop_down_rounded,
                       color: AppColors.cinzaTexto),
                 ]),
-              ),
-            )
-          else
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                border: Border.all(
-                  color: _colaboradorSubstituido != null
-                      ? AppColors.magenta
-                      : const Color(0xFFE5E7EB),
-                  width: _colaboradorSubstituido != null ? 1.5 : 1,
-                ),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: DropdownButtonHideUnderline(
-                // Value é a matrícula, não o model inteiro — ColaboradorModel
-                // não sobrescreve `==`, então usá-lo como value quebra o
-                // dropdown silenciosamente se a equipe for recarregada
-                // (mesmo bug já achado no dropdown de filial).
-                child: DropdownButton<String>(
-                  value: _colaboradorSubstituido?.matricula,
-                  isExpanded: true,
-                  hint: Text('Selecione...',
-                      style: GoogleFonts.poppins(
-                          fontSize: 13, color: AppColors.cinzaTexto)),
-                  items: _equipeDoSetorDaVaga.map((c) {
-                    return DropdownMenuItem(
-                      value: c.matricula,
-                      child: Text(
-                        '${c.cargo != null && c.cargo!.isNotEmpty ? '${c.nome} – ${c.cargo}' : c.nome}${c.demitido ? ' (desligado)' : ''}',
-                        style: GoogleFonts.poppins(fontSize: 13),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  }).toList(),
-                  onChanged: (matricula) => setState(() {
-                    _colaboradorSubstituido = matricula == null
-                        ? null
-                        : _equipeDoSetorDaVaga
-                            .firstWhere((c) => c.matricula == matricula);
-                  }),
-                ),
               ),
             ),
           const SizedBox(height: 20),
@@ -1507,7 +1569,7 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
               ),
           ],
           const SizedBox(height: 24),
-          _secao('Precisa de Office 365?', obrigatorio: true),
+          _secao('Precisa de Office 365 (Excel, Word e Power Point)?', obrigatorio: true),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -1556,10 +1618,12 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
           ),
           if (precisaObservacao) ...[
             const SizedBox(height: 24),
-            _secao('Alguma especificidade?'),
+            _secao('Alguma especificidade?', obrigatorio: _precisaMaquina == true),
             const SizedBox(height: 4),
             Text(
-              'Ex: versão do Office, configuração da máquina, sistema específico...',
+              _precisaMaquina == true
+                  ? 'Obrigatório: informe os dados da máquina (configuração, sistemas, periféricos...).'
+                  : 'Ex: versão do Office, configuração da máquina, sistema específico...',
               style: GoogleFonts.poppins(fontSize: 11, color: AppColors.cinzaTexto),
             ),
             const SizedBox(height: 8),

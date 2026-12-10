@@ -23,6 +23,7 @@ import '../models/aniversariante_model.dart';
 import '../core/error_reporter.dart';
 import '../core/nome_foto.dart' show nomeCurto;
 import 'documentos_cadastrais_service.dart';
+import 'package:gentepole/screens/solicitacoes/etapas_solicitacao.dart' show rotulosTiposSolicitacao;
 
 /// Chave dos pesos de um ciclo no mesmo mapa dos pesos de template (ids de
 /// template são positivos; os de ciclo ficam negativos).
@@ -6156,7 +6157,25 @@ class ApiService {
     final res = await query
         .order('data', ascending: true)
         .order('hora_inicio', ascending: true);
-    return List<Map<String, dynamic>>.from(res);
+    final lista = List<Map<String, dynamic>>.from(res);
+
+    // Setor de quem reservou (a reserva só guarda o id e o nome).
+    final ids = {
+      for (final r in lista)
+        if (int.tryParse('${r['colaborador_id']}') != null) int.parse('${r['colaborador_id']}')
+    }.toList();
+    if (ids.isNotEmpty) {
+      try {
+        final cs = await _client.from('colaboradores').select('id, setor').inFilter('id', ids);
+        final setorPorId = {
+          for (final c in List<Map<String, dynamic>>.from(cs as List)) '${c['id']}': c['setor']
+        };
+        for (final r in lista) {
+          r['colaborador_setor'] = setorPorId['${r['colaborador_id']}'];
+        }
+      } catch (_) {}
+    }
+    return lista;
   }
 
   Future<List<Map<String, dynamic>>> listarMinhasReservasSalas(
@@ -8693,6 +8712,97 @@ class ApiService {
     return porSolicitacao;
   }
 
+  /// Busca para escolher quem será substituído quando a pessoa não está na lista do setor
+  /// (qualquer setor; inclui desligados).
+  Future<List<ColaboradorModel>> buscarColaboradoresParaSubstituicao(String query) async {
+    final q = query.trim().replaceAll(RegExp(r'[,()%]'), ' ');
+    if (q.length < 2) return [];
+    final res = await _client
+        .from('colaboradores')
+        .select(kColabCols)
+        .or('nome.ilike.%$q%,matricula.ilike.%$q%')
+        .order('nome')
+        .limit(15);
+    return [
+      for (final c in res as List) ColaboradorModel.fromJson(Map<String, dynamic>.from(c as Map))
+    ];
+  }
+
+  /// WhatsApp que o colaborador já informou antes (null se nunca informou ou se a migration não foi aplicada).
+  Future<String?> buscarMeuWhatsapp() async {
+    try {
+      final r = await _client.rpc('app_meu_whatsapp');
+      final t = (r as String?)?.trim();
+      return (t == null || t.isEmpty) ? null : t;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> salvarMeuWhatsapp(String telefone) async {
+    await _client.rpc('app_salvar_meu_whatsapp', params: {'p_telefone': telefone});
+  }
+
+  /// Nome legível do status de uma solicitação (o valor do banco é "em_andamento" etc.).
+  static String rotuloStatusSolicitacao(String status) {
+    const nomes = {
+      'em_andamento': 'Em andamento',
+      'concluido': 'Concluída',
+      'cancelado': 'Cancelada',
+      'recusado_gestor': 'Recusada pelo gestor',
+      'pendente_gestor': 'Aguardando o gestor',
+      'pendente': 'Pendente',
+    };
+    final n = nomes[status];
+    if (n != null) return n;
+    final t = status.replaceAll('_', ' ').trim();
+    return t.isEmpty ? status : t[0].toUpperCase() + t.substring(1);
+  }
+
+  /// Anotações que OUTRA pessoa (Facilites, RH, Comunicação...) escreveu nas solicitações do colaborador
+  /// nos últimos 30 dias e que ele ainda não abriu/dispensou. Alimentam o sino e o card do feed.
+  /// Cada item: {chave, texto, autor, solicitacao_id, codigo, tipo, criado_em}.
+  Future<List<Map<String, dynamic>>> listarNotasNovasMinhasSolicitacoes() async {
+    final colab = colaboradorAtual;
+    if (colab == null) return [];
+    final desde = DateTime.now().subtract(const Duration(days: 30)).toUtc().toIso8601String();
+    final minhas = await _client
+        .from('solicitacoes')
+        .select('id, codigo, tipo')
+        .eq('aberto_por_id', colab.id)
+        .gte('atualizado_em', desde);
+    final porId = {
+      for (final s in minhas as List) (s['id'] as num).toInt(): Map<String, dynamic>.from(s as Map)
+    };
+    if (porId.isEmpty) return [];
+    final notas = await _client
+        .from('solicitacoes_notas')
+        .select('id, solicitacao_id, texto, autor_nome, criado_em')
+        .inFilter('solicitacao_id', porId.keys.toList())
+        .gte('criado_em', desde)
+        .order('criado_em', ascending: false);
+    final dispensadas = await listarNotificacoesDispensadas();
+    final eu = colab.nome.trim().toLowerCase();
+    final out = <Map<String, dynamic>>[];
+    for (final n in notas as List) {
+      if ((n['autor_nome'] ?? '').toString().trim().toLowerCase() == eu) continue;
+      final chave = 'solic_nota:${n['id']}';
+      if (dispensadas.contains(chave)) continue;
+      final s = porId[(n['solicitacao_id'] as num).toInt()];
+      if (s == null) continue;
+      out.add({
+        'chave': chave,
+        'texto': n['texto'],
+        'autor': n['autor_nome'],
+        'solicitacao_id': s['id'],
+        'codigo': s['codigo'] ?? s['id'],
+        'tipo': s['tipo'],
+        'criado_em': n['criado_em'],
+      });
+    }
+    return out;
+  }
+
   Future<void> adicionarNotaSolicitacao({
     required int solicitacaoId,
     required String texto,
@@ -10319,9 +10429,19 @@ class ApiService {
       }
     } catch (_) {}
     try {
+      for (final n in await listarNotasNovasMinhasSolicitacoes()) {
+        avisos.add({
+          'chave': n['chave'],
+          'texto': '💬 ${n['autor'] ?? 'Alguém'} escreveu na solicitação nº ${n['codigo']}: ${n['texto']}',
+          'tipo': 'solicitacao',
+          'titulo': 'Solicitações',
+        });
+      }
+    } catch (_) {}
+    try {
       final solic = await _client
           .from('solicitacoes')
-          .select('id, tipo, status, atualizado_em')
+          .select('id, codigo, tipo, status, atualizado_em')
           .eq('aberto_por_id', meuId)
           .not('status', 'in', '(pendente,pendente_gestor)')
           .gte('atualizado_em', desde);
@@ -10330,7 +10450,7 @@ class ApiService {
           'chave': 'solic:${s['id']}:${s['status']}',
           'texto': s['status'] == 'aguardando_escolha'
               ? 'O Facilites informou os valores da sua rota — escolha Frete ou Uber Flash.'
-              : 'Sua solicitação teve atualização: ${s['status']}.',
+              : 'Sua solicitação de ${rotulosTiposSolicitacao['${s['tipo']}'] ?? s['tipo']} (nº ${s['codigo'] ?? s['id']}) foi atualizada: ${rotuloStatusSolicitacao('${s['status']}')}.',
           'tipo': 'solicitacao',
           'titulo': 'Solicitações',
         });
