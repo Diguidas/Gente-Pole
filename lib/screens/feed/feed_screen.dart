@@ -2923,7 +2923,7 @@ class _InlineComposerState extends State<_InlineComposer> {
     final e = widget.existente!;
     final texto = e.conteudo ?? '';
     // Registra as @menções do texto para voltarem coloridas.
-    for (final m in RegExp(r'@\[[^\]]+\]|@\S+').allMatches(texto)) {
+    for (final m in RegExp(r'(?<!\S)@\[[^\]]+\]|(?<!\S)@\S+').allMatches(texto)) {
       _ctrl.addMention(m.group(0)!);
     }
     _ctrl.text = texto;
@@ -4702,8 +4702,8 @@ class _PostCard extends StatelessWidget {
       mencaoTexto = '@${post.destinatario.substring(7)}';
     }
     final regexStr = mencaoTexto != null
-        ? '${mencaoTexto.split('\n').map(RegExp.escape).join('|')}|@\\[[^\\]]+\\]|@\\S+'
-        : r'@\[[^\]]+\]|@\S+';
+        ? '${mencaoTexto.split('\n').map(RegExp.escape).join('|')}|(?<!\\S)@\\[[^\\]]+\\]|(?<!\\S)@\\S+'
+        : r'(?<!\S)@\[[^\]]+\]|(?<!\S)@\S+';
     // Hashtags (#tipole) também ganham destaque, em laranja.
     final regex = RegExp('$regexStr|#[\\p{L}\\p{N}_]+', unicode: true);
     final matches = regex.allMatches(texto).toList();

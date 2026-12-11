@@ -147,8 +147,8 @@ class _Matriz9BoxEquipeCardState extends State<Matriz9BoxEquipeCard> {
               _avaliacoes.isEmpty
                   ? 'Nenhuma avaliação concluída ainda. Quando você concluir avaliações, os colaboradores aparecem na matriz.'
                   : (_todaEquipe
-                      ? 'Toda a equipe abaixo de você, em todos os níveis. Toque num quadrante para ver as pessoas.'
-                      : 'Só quem tem você como líder direto. Ligue "Toda a equipe" para ver todos os níveis.'),
+                      ? 'Toda a equipe abaixo de você, em todos os níveis. Toque num nome para ver o detalhe.'
+                      : 'Só quem tem você como líder direto. Ligue "Toda a equipe" para ver todos os níveis. Toque num nome para ver o detalhe.'),
               style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.cinzaTexto)),
           if (_ciclosComDados.length > 1) ...[
             const SizedBox(height: 10),

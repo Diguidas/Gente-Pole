@@ -863,7 +863,7 @@ class ApiService {
     try {
       final r = await _client
           .from('folha_resumo')
-          .select('base_fgts, base_irrf, base_inss, fgts_mes')
+          .select()
           .eq('mes', mes)
           .eq('ano', ano)
           .eq('periodo', periodo)
@@ -1836,7 +1836,7 @@ class ApiService {
   }) async {
     try {
       final path =
-          'aprovacoes_diretoria/${DateTime.now().millisecondsSinceEpoch}_$fileName';
+          'aprovacoes_diretoria/${DateTime.now().millisecondsSinceEpoch}_${nomeArquivoSeguro(fileName)}';
       await _client.storage
           .from('documentos')
           .uploadBinary(
@@ -7623,7 +7623,7 @@ class ApiService {
       String? anexoUrl;
       if (anexoBytes != null && anexoNomeArquivo != null) {
         final path =
-            '${DateTime.now().millisecondsSinceEpoch}_$anexoNomeArquivo';
+            '${DateTime.now().millisecondsSinceEpoch}_${nomeArquivoSeguro(anexoNomeArquivo)}';
         await _client.storage
             .from('ouvidoria-anexos')
             .uploadBinary(path, anexoBytes);
@@ -8486,7 +8486,7 @@ class ApiService {
   /// de [uploadAnexoSolicitacao], bucket próprio `curriculos-indicacoes`.
   Future<String> uploadCurriculoIndicacao(
       Uint8List bytes, String nomeArquivo) async {
-    final path = '${DateTime.now().millisecondsSinceEpoch}_$nomeArquivo';
+    final path = '${DateTime.now().millisecondsSinceEpoch}_${nomeArquivoSeguro(nomeArquivo)}';
     await _client.storage
         .from('curriculos-indicacoes')
         .uploadBinary(path, bytes);
@@ -8567,7 +8567,7 @@ class ApiService {
 
   Future<String> uploadAnexoSolicitacao(
       Uint8List bytes, String nomeArquivo) async {
-    final path = '${DateTime.now().millisecondsSinceEpoch}_$nomeArquivo';
+    final path = '${DateTime.now().millisecondsSinceEpoch}_${nomeArquivoSeguro(nomeArquivo)}';
     await _client.storage.from('solicitacoes-anexos').uploadBinary(path, bytes);
     return await _client.storage.from('solicitacoes-anexos').createSignedUrl(path, _kValidadeAnexo);
   }
@@ -8576,6 +8576,88 @@ class ApiService {
   Future<Map<String, String>> mapaContaRazaoPorCc() async {
     final res = await _client.from('cc_conta_razao').select('cod_centro, conta_razao');
     return {for (final r in res as List) r['cod_centro'] as String: r['conta_razao'] as String};
+  }
+
+  /// Centros de custo (`cod_centro` distintos) da equipe que [colaboradorId]
+  /// lidera (`colaborador_hierarquia.responsavel_id` e setores extras em
+  /// `gestor_setores`) mais o do próprio colaborador. Cada item:
+  /// `{cod, setor, label}`. Vazio quando não há equipe. Porta de
+  /// `listarCentrosCustoDoLider` do gentepole_admin.
+  Future<List<Map<String, String>>> listarCentrosCustoDoLider(
+      int colaboradorId, String? matricula, String? meuCodCentro, String? meuSetor) async {
+    final porCod = <String, String>{};
+    void add(dynamic cod, dynamic setor) {
+      final c = cod?.toString().trim() ?? '';
+      if (c.isEmpty) return;
+      final s = setor?.toString().trim() ?? '';
+      if (!porCod.containsKey(c) || porCod[c]!.isEmpty) porCod[c] = s;
+    }
+
+    final subordinados = <int>{};
+    final hier = await _client
+        .from('colaborador_hierarquia')
+        .select('colaborador_id')
+        .eq('responsavel_id', colaboradorId);
+    for (final h in hier as List) {
+      final cid = h['colaborador_id'];
+      if (cid is int) subordinados.add(cid);
+    }
+    if (subordinados.isNotEmpty) {
+      final cols = await _client
+          .from('colaboradores')
+          .select('cod_centro, setor')
+          .eq('demitido', false)
+          .inFilter('id', subordinados.toList());
+      for (final c in cols as List) {
+        add(c['cod_centro'], c['setor']);
+      }
+    }
+    if (matricula != null && matricula.isNotEmpty) {
+      try {
+        final extras =
+            await _client.from('gestor_setores').select('setor').eq('matricula_gestor', matricula);
+        final setores = (extras as List)
+            .map((e) => e['setor']?.toString() ?? '')
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (setores.isNotEmpty) {
+          final cols = await _client
+              .from('colaboradores')
+              .select('cod_centro, setor')
+              .eq('demitido', false)
+              .inFilter('setor', setores);
+          for (final c in cols as List) {
+            add(c['cod_centro'], c['setor']);
+          }
+        }
+      } catch (_) {}
+    }
+    // Setores em que é requisitante de vaga também contam.
+    try {
+      final pares = await listarParesRequisitante();
+      final setoresPar = pares.map((p) => p.setor).toSet().toList();
+      if (setoresPar.isNotEmpty) {
+        final cols = await _client
+            .from('colaboradores')
+            .select('cod_centro, setor')
+            .eq('demitido', false)
+            .inFilter('setor', setoresPar);
+        for (final c in cols as List) {
+          add(c['cod_centro'], c['setor']);
+        }
+      }
+    } catch (_) {}
+    if (porCod.isEmpty) return []; // sem equipe -> o formulário cai no setor do gestor
+    add(meuCodCentro, meuSetor);
+    final lista = porCod.entries
+        .map((e) => {
+              'cod': e.key,
+              'setor': e.value,
+              'label': e.value.isEmpty ? e.key : '${e.key} · ${e.value}',
+            })
+        .toList()
+      ..sort((a, b) => a['cod']!.compareTo(b['cod']!));
+    return lista;
   }
 
   Future<void> criarSolicitacao({
@@ -8616,11 +8698,17 @@ class ApiService {
     int? abertoPorId,
     int? gestorId,
     String? areaResponsavel,
+    String? abertoPorPapel, // 'colaborador' | 'gestor' (sem papel gravado conta como colaborador)
   }) async {
     var query = _client.from('solicitacoes').select();
     if (status != null) query = query.eq('status', status);
     if (tipo != null) query = query.eq('tipo', tipo);
     if (abertoPorId != null) query = query.eq('aberto_por_id', abertoPorId);
+    if (abertoPorPapel == 'colaborador') {
+      query = query.or('aberto_por_papel.eq.colaborador,aberto_por_papel.is.null');
+    } else if (abertoPorPapel != null) {
+      query = query.eq('aberto_por_papel', abertoPorPapel);
+    }
     if (gestorId != null) query = query.eq('gestor_id', gestorId);
     if (areaResponsavel != null) {
       query = query.eq('area_responsavel', areaResponsavel);
@@ -9427,7 +9515,7 @@ class ApiService {
     String? criadoPor,
   }) async {
     final path =
-        'pdi_$pdiGrupoId/${DateTime.now().millisecondsSinceEpoch}_$nomeArquivo';
+        'pdi_$pdiGrupoId/${DateTime.now().millisecondsSinceEpoch}_${nomeArquivoSeguro(nomeArquivo)}';
     await _client.storage.from('pdi-termos').uploadBinary(
           path,
           bytes,
@@ -9519,7 +9607,7 @@ class ApiService {
     required String nomeArquivo,
   }) async {
     final path =
-        'acao_$acaoId/${DateTime.now().millisecondsSinceEpoch}_$nomeArquivo';
+        'acao_$acaoId/${DateTime.now().millisecondsSinceEpoch}_${nomeArquivoSeguro(nomeArquivo)}';
     await _client.storage
         .from('pdi-anexos')
         .uploadBinary(
@@ -10549,7 +10637,7 @@ class ApiService {
     final anexosUp = <Map<String, String>>[];
     for (final a in anexos) {
       final path =
-          '${DateTime.now().millisecondsSinceEpoch}_${anexosUp.length}_${a.nome}';
+          '${DateTime.now().millisecondsSinceEpoch}_${anexosUp.length}_${nomeArquivoSeguro(a.nome)}';
       await _client.storage.from('ti-chamados-anexos').uploadBinary(path, a.bytes);
       anexosUp.add({
         'url': _client.storage.from('ti-chamados-anexos').getPublicUrl(path),
@@ -10716,7 +10804,7 @@ class ApiService {
     final anexosUp = <Map<String, String>>[];
     for (final a in anexos) {
       final path =
-          '${DateTime.now().millisecondsSinceEpoch}_${anexosUp.length}_${a.nome}';
+          '${DateTime.now().millisecondsSinceEpoch}_${anexosUp.length}_${nomeArquivoSeguro(a.nome)}';
       await _client.storage.from('ti-chamados-anexos').uploadBinary(path, a.bytes);
       anexosUp.add({
         'url': _client.storage.from('ti-chamados-anexos').getPublicUrl(path),
@@ -10812,7 +10900,7 @@ class ApiService {
   }) async {
     final anexosUp = <Map<String, String>>[];
     for (final a in anexos) {
-      final path = '${DateTime.now().millisecondsSinceEpoch}_${anexosUp.length}_${a.nome}';
+      final path = '${DateTime.now().millisecondsSinceEpoch}_${anexosUp.length}_${nomeArquivoSeguro(a.nome)}';
       await _client.storage.from('ti-chamados-anexos').uploadBinary(path, a.bytes);
       anexosUp.add({
         'url': _client.storage.from('ti-chamados-anexos').getPublicUrl(path),
@@ -11121,4 +11209,19 @@ class ChamadosTiSnapshot {
     required this.avaliados,
     DateTime? carregadoEm,
   }) : carregadoEm = carregadoEm ?? DateTime.now();
+}
+
+/// Nome de arquivo seguro para usar como chave no Supabase Storage: tira
+/// acentos e troca qualquer caractere fora de A-Z, a-z, 0-9, ponto, hífen e
+/// sublinhado por "_". O Storage recusa chaves com acento ("Invalid key").
+String nomeArquivoSeguro(String nome) {
+  const de = 'áàâãäéèêëíìîïóòôõöúùûüçñÁÀÂÃÄÉÈÊËÍÌÎÏÓÒÔÕÖÚÙÛÜÇÑ';
+  const para = 'aaaaaeeeeiiiiooooouuuucnAAAAAEEEEIIIIOOOOOUUUUCN';
+  final sb = StringBuffer();
+  for (final r in nome.runes) {
+    final c = String.fromCharCode(r);
+    final i = de.indexOf(c);
+    sb.write(i >= 0 ? para[i] : c);
+  }
+  return sb.toString().replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
 }

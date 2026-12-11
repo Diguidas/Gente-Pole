@@ -7,6 +7,7 @@ import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
 import '../solicitacoes/solicitacoes_screen.dart'
     show CampoRotulado, SolicitacaoDialogShell, decoracaoCampo, formatarDataAdmissao;
+import '../solicitacoes/solicitacao_form_widgets.dart';
 
 /// Formulários do módulo Gestor (Solicitações e Facilites). Porta de
 /// `solicitacoes_gestor_formularios.dart` do gentepole_admin — mesmos campos,
@@ -193,13 +194,24 @@ class _DialogMoveisAdministrativosState
   Widget build(BuildContext context) {
     return SolicitacaoDialogShell(
       titulo: 'Móveis Administrativos',
+      subtitulo: 'Peça material ou serviço de mobiliário para o setor',
       cor: _corGestor,
       erro: _erro,
       enviando: _enviando,
       onEnviar: _enviar,
       campos: [
+        CartaoSolicitante(
+          nome: widget.gestor.nome,
+          detalhes: ['Matrícula ${widget.gestor.matricula}', widget.gestor.cargo ?? '', widget.gestor.setor ?? ''],
+          cor: _corGestor,
+        ),
+        const SecaoFormulario(
+            titulo: 'O que você precisa',
+            descricao: 'Material (comprar um item) ou serviço (reparo, montagem).',
+            cor: _corGestor),
         CampoRotulado(
           label: 'Tipo de solicitação',
+          obrigatorio: true,
           child: SegmentedButton<String>(
             segments: const [
               ButtonSegment(value: 'material', label: Text('Material')),
@@ -211,21 +223,31 @@ class _DialogMoveisAdministrativosState
         ),
         CampoRotulado(
             label: 'Ordem de investimento',
+            ajuda: 'Número da ordem (OI) a que este gasto será ligado.',
             child: TextField(
                 controller: _ordemInvestimentoCtrl, decoration: decoracaoCampo())),
         CampoRotulado(
             label: 'Descrição',
+            obrigatorio: true,
+            ajuda: 'Descreva o item ou o serviço, com medidas e quantidade se for o caso.',
             child: TextField(
                 controller: _descricaoCtrl,
                 maxLines: 3,
                 decoration: decoracaoCampo())),
+        const SizedBox(height: 4),
+        const SecaoFormulario(
+            titulo: 'Referências',
+            descricao: 'Ajudam o Facilites a entender o que você quer.',
+            cor: _corGestor),
         CampoRotulado(
-            label: 'Referência (link)',
+            label: 'Link de referência',
+            ajuda: 'Um anúncio ou página com o produto desejado.',
             child: TextField(
                 controller: _linkCtrl,
                 decoration: decoracaoCampo(hint: 'https://...'))),
         CampoRotulado(
-          label: 'Referência (foto, opcional)',
+          label: 'Foto de referência',
+          ajuda: 'Opcional.',
           child: _botaoAnexo(
               _foto?.name, 'Escolher foto', Icons.image_outlined, _escolherFoto),
         ),
@@ -282,6 +304,9 @@ class _DialogUberState extends State<DialogUber> {
   DateTime _data = DateTime.now();
   DateTime _dataFim = DateTime.now();
   ColaboradorModel? _passageiro;
+  bool _externo = false;
+  final _nomeExternoCtrl = TextEditingController();
+  final _docExternoCtrl = TextEditingController();
   final _emailUberCtrl = TextEditingController();
   String? _trajeto;
   List<Map<String, dynamic>> _filiais = [];
@@ -374,8 +399,53 @@ class _DialogUberState extends State<DialogUber> {
     return _TipoPonta.endereco;
   }
 
+  bool get _passageiroOk =>
+      _externo ? _nomeExternoCtrl.text.trim().isNotEmpty : _passageiro != null;
+
+  /// Texto gravado na solicitação: "Nome (matrícula)" ou "Nome (EXTERNO)".
+  String get _passageiroTexto {
+    if (!_externo) return '${_passageiro!.nome} (${_passageiro!.matricula})';
+    final doc = _docExternoCtrl.text.trim();
+    return '${_nomeExternoCtrl.text.trim()} (EXTERNO${doc.isEmpty ? '' : ' — doc. $doc'})';
+  }
+
+  Widget _campoPassageiro(String label) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      CheckboxListTile(
+        contentPadding: EdgeInsets.zero,
+        controlAffinity: ListTileControlAffinity.leading,
+        dense: true,
+        value: _externo,
+        onChanged: (v) => setState(() => _externo = v ?? false),
+        title: Text('Pessoa externa (não é colaborador)',
+            style: GoogleFonts.poppins(fontSize: 12.5)),
+      ),
+      if (_externo) ...[
+        CampoRotulado(
+          label: 'Nome completo',
+          obrigatorio: true,
+          child: TextField(
+              controller: _nomeExternoCtrl, decoration: decoracaoCampo()),
+        ),
+        CampoRotulado(
+          label: 'CPF ou documento (opcional)',
+          child: TextField(
+              controller: _docExternoCtrl, decoration: decoracaoCampo()),
+        ),
+      ] else
+        CampoRotulado(
+          label: label,
+          obrigatorio: true,
+          child: _DropdownColaboradorEquipe(
+              equipe: widget.equipe,
+              selecionado: _passageiro,
+              onChanged: (c) => setState(() => _passageiro = c)),
+        ),
+    ]);
+  }
+
   Future<void> _enviar() async {
-    if (_passageiro == null ||
+    if (!_passageiroOk ||
         _emailUberCtrl.text.trim().isEmpty ||
         _trajeto == null ||
         _centroCustoCtrl.text.trim().isEmpty) {
@@ -427,7 +497,7 @@ class _DialogUberState extends State<DialogUber> {
         payload: {
           'Data inicial': dataStr,
           'Data final': fimStr,
-          'Passageiro': '${_passageiro!.nome} (${_passageiro!.matricula})',
+          'Passageiro': _passageiroTexto,
           'E-mail Uber do passageiro': _emailUberCtrl.text.trim(),
           'Trajeto': _trajeto,
           'Partida': descreverPonta(
@@ -460,7 +530,7 @@ class _DialogUberState extends State<DialogUber> {
   }
 
   Future<void> _enviarFixo() async {
-    if (_passageiro == null ||
+    if (!_passageiroOk ||
         _emailUberCtrl.text.trim().isEmpty ||
         _centroCustoCtrl.text.trim().isEmpty ||
         _justificativaFixoCtrl.text.trim().isEmpty) {
@@ -481,7 +551,7 @@ class _DialogUberState extends State<DialogUber> {
       await widget.api.criarSolicitacao(
         tipo: 'uber_fixo',
         payload: {
-          'Colaborador': '${_passageiro!.nome} (${_passageiro!.matricula})',
+          'Colaborador': _passageiroTexto,
           'E-mail Uber do colaborador': _emailUberCtrl.text.trim(),
           'Centro de custo solicitante': _centroCustoCtrl.text.trim(),
           'Justificativa': _justificativaFixoCtrl.text.trim(),
@@ -554,41 +624,56 @@ class _DialogUberState extends State<DialogUber> {
   Widget build(BuildContext context) {
     return SolicitacaoDialogShell(
       titulo: 'Solicitar Uber',
+      subtitulo: _modo == 'fixo'
+          ? 'Uber ativo em tempo integral para um colaborador'
+          : 'Corrida avulsa, com data inicial e final',
       cor: _corGestor,
       erro: _erro,
       enviando: _enviando,
       onEnviar: _modo == 'fixo' ? _enviarFixo : _enviar,
       campos: [
-        SegmentedButton<String>(
-          segments: const [
-            ButtonSegment(value: 'comum', label: Text('Comum')),
-            ButtonSegment(value: 'fixo', label: Text('Fixo')),
-          ],
-          selected: {_modo},
-          onSelectionChanged: (v) => setState(() {
-            _modo = v.first;
-            _erro = null;
-          }),
+        CartaoSolicitante(
+          nome: widget.gestor.nome,
+          detalhes: ['Matrícula ${widget.gestor.matricula}', widget.gestor.cargo ?? '', widget.gestor.setor ?? ''],
+          cor: _corGestor,
         ),
-        const SizedBox(height: 12),
-        if (_modo == 'fixo') ...[
-          CampoRotulado(
-            label: 'Colaborador',
-            child: _DropdownColaboradorEquipe(
-                equipe: widget.equipe,
-                selecionado: _passageiro,
-                onChanged: (c) => setState(() => _passageiro = c)),
+        const SecaoFormulario(
+            titulo: 'Tipo de Uber',
+            descricao: 'Comum: corrida por um período. Fixo: ativo até você pedir o cancelamento.',
+            cor: _corGestor),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'comum', label: Text('Comum')),
+              ButtonSegment(value: 'fixo', label: Text('Fixo')),
+            ],
+            selected: {_modo},
+            onSelectionChanged: (v) => setState(() {
+              _modo = v.first;
+              _erro = null;
+            }),
           ),
+        ),
+        if (_modo == 'fixo') ...[
+          const SecaoFormulario(titulo: 'Quem vai usar', cor: _corGestor),
+          _campoPassageiro('Colaborador'),
           CampoRotulado(
               label: 'E-mail do colaborador cadastrado na Uber',
+              obrigatorio: true,
+              ajuda: 'O mesmo e-mail da conta Uber da pessoa.',
               child: TextField(
                   controller: _emailUberCtrl, decoration: decoracaoCampo())),
+          const SizedBox(height: 4),
+          const SecaoFormulario(titulo: 'Custo e motivo', cor: _corGestor),
           CampoRotulado(
               label: 'Centro de custo solicitante',
+              obrigatorio: true,
               child: TextField(
                   controller: _centroCustoCtrl, decoration: decoracaoCampo())),
           CampoRotulado(
               label: 'Justificativa',
+              obrigatorio: true,
               child: TextField(
                   controller: _justificativaFixoCtrl,
                   maxLines: 3,
@@ -604,10 +689,15 @@ class _DialogUberState extends State<DialogUber> {
             ),
           ),
         ] else ...[
+          const SecaoFormulario(
+              titulo: 'Quando',
+              descricao: 'Primeiro e último dia em que o Uber fica liberado.',
+              cor: _corGestor),
           Row(children: [
             Expanded(
               child: CampoRotulado(
                 label: 'Data inicial',
+                obrigatorio: true,
                 child: OutlinedButton(
                   onPressed: () async {
                     final d = await showDatePicker(
@@ -631,6 +721,7 @@ class _DialogUberState extends State<DialogUber> {
             Expanded(
               child: CampoRotulado(
                 label: 'Data final',
+                obrigatorio: true,
                 child: OutlinedButton(
                   onPressed: () async {
                     final d = await showDatePicker(
@@ -646,19 +737,23 @@ class _DialogUberState extends State<DialogUber> {
               ),
             ),
           ]),
-          CampoRotulado(
-            label: 'Passageiro',
-            child: _DropdownColaboradorEquipe(
-                equipe: widget.equipe,
-                selecionado: _passageiro,
-                onChanged: (c) => setState(() => _passageiro = c)),
-          ),
+          const SizedBox(height: 4),
+          const SecaoFormulario(titulo: 'Passageiro', cor: _corGestor),
+          _campoPassageiro('Passageiro'),
           CampoRotulado(
               label: 'E-mail do passageiro cadastrado na Uber',
+              obrigatorio: true,
+              ajuda: 'O mesmo e-mail da conta Uber da pessoa.',
               child: TextField(
                   controller: _emailUberCtrl, decoration: decoracaoCampo())),
+          const SizedBox(height: 4),
+          const SecaoFormulario(
+              titulo: 'Trajeto',
+              descricao: 'Escolha o tipo de trajeto para informar as pontas.',
+              cor: _corGestor),
           CampoRotulado(
             label: 'Trajeto',
+            obrigatorio: true,
             child: DropdownButtonFormField<String>(
               value: _trajeto,
               isExpanded: true,
@@ -685,12 +780,16 @@ class _DialogUberState extends State<DialogUber> {
               ]);
             }),
           ],
+          const SizedBox(height: 4),
+          const SecaoFormulario(titulo: 'Custo e observações', cor: _corGestor),
           CampoRotulado(
               label: 'Centro de custo solicitante',
+              obrigatorio: true,
               child: TextField(
                   controller: _centroCustoCtrl, decoration: decoracaoCampo())),
           CampoRotulado(
               label: 'Observação',
+              ajuda: 'Opcional. Horário, ponto de encontro ou qualquer cuidado.',
               child: TextField(
                   controller: _obsCtrl,
                   maxLines: 2,
@@ -812,12 +911,22 @@ class _DialogAdiantamento13State extends State<DialogAdiantamento13> {
   Widget build(BuildContext context) {
     return SolicitacaoDialogShell(
       titulo: 'Adiantamento de 13º',
+      subtitulo: 'Peça o adiantamento para um colaborador da equipe',
       cor: _corGestor,
       erro: _erro,
       enviando: _enviando,
       onEnviar: _enviar,
       campos: [
+        CartaoSolicitante(
+          nome: widget.gestor.nome,
+          detalhes: ['Matrícula ${widget.gestor.matricula}', widget.gestor.cargo ?? '', widget.gestor.setor ?? ''],
+          cor: _corGestor,
+        ),
         const _RegrasPrazoAdiantamento13(),
+        const SecaoFormulario(
+            titulo: 'Quem recebe',
+            descricao: 'Só aparecem colaboradores com 6 meses ou mais de empresa.',
+            cor: _corGestor),
         if (_equipeElegivel.isEmpty)
           Container(
             padding: const EdgeInsets.all(12),
@@ -833,6 +942,7 @@ class _DialogAdiantamento13State extends State<DialogAdiantamento13> {
         else
           CampoRotulado(
             label: 'Colaborador',
+            obrigatorio: true,
             child: _DropdownColaboradorEquipe(
                 equipe: _equipeElegivel,
                 selecionado: _colabAlvo,

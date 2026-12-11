@@ -8,7 +8,7 @@ import '../reserva_salas/layout_sala_screens.dart';
 import '../solicitacoes/escolha_cotacao_dialog.dart';
 import '../solicitacoes/manutencao_predial_screens.dart';
 import '../solicitacoes/solicitacoes_screen.dart'
-    show DialogRota, PayloadSolicitacaoView;
+    show DialogRota, PayloadSolicitacaoView, tituloComCodigo;
 import 'solicitacoes_gestor_formularios.dart';
 
 const _tiposFacilites = {
@@ -267,7 +267,7 @@ class _FacilitesGestorScreenState extends State<FacilitesGestorScreen> {
         Row(children: [
           Expanded(
             child: Text(
-                '${_tiposFacilites[tipo]} · ${_data(s['criado_em'] as String?)}',
+                tituloComCodigo(s, '${_tiposFacilites[tipo]} · ${_data(s['criado_em'] as String?)}'),
                 style: GoogleFonts.poppins(
                     fontSize: 14,
                     fontWeight: FontWeight.w700,
@@ -346,6 +346,13 @@ class _FacilitesGestorScreenState extends State<FacilitesGestorScreen> {
                 child: Text('Serviço encerrado: avalie para poder abrir uma nova manutenção.',
                     style: GoogleFonts.poppins(
                         fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.dark)),
+              ),
+              ElevatedButton(
+                onPressed: () => _abrirManutencao(s),
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFF59E0B), foregroundColor: Colors.white),
+                child: Text('Avaliar',
+                    style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w700)),
               ),
             ]),
           ),

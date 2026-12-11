@@ -15,7 +15,7 @@ const _corSolicitacoes = Color(0xFF7C3AED);
 
 const Map<String, String> _labelTipoSolicitacao = {
   'adesao_beneficio': 'Adesão de Benefício',
-  'comunicado_interno': 'Comunicado Interno',
+  'comunicado_interno': 'Comunicação Interna',
   'incentivo_educacional': 'Incentivo Educacional',
   'cracha': 'Crachá',
   'reembolso_sesmt': 'Reembolso SESMT',
@@ -30,7 +30,7 @@ const Map<String, String> _nomesTipoSolicitacao = {
   'valor_extra': 'Valor Extra',
   'apontamento_beneficios': 'Apontamento de Benefícios Mensal',
   'adiantamento_13': 'Adiantamento de 13º',
-  'comunicado_interno': 'Comunicado Interno',
+  'comunicado_interno': 'Comunicação Interna',
   'cracha': 'Crachá',
   'incentivo_educacional': 'Incentivo Educacional',
   'moveis_administrativos': 'Móveis Administrativos',
@@ -243,10 +243,14 @@ InputDecoration decoracaoCampo({String? hint}) => InputDecoration(
     );
 
 /// Rótulo + campo, no padrão usado em todos os formulários de solicitação.
+/// [obrigatorio] marca com * vermelho; [ajuda] explica o que preencher, em letra pequena.
 class CampoRotulado extends StatelessWidget {
   final String label;
   final Widget child;
-  const CampoRotulado({super.key, required this.label, required this.child});
+  final bool obrigatorio;
+  final String? ajuda;
+  const CampoRotulado(
+      {super.key, required this.label, required this.child, this.obrigatorio = false, this.ajuda});
 
   @override
   Widget build(BuildContext context) {
@@ -255,11 +259,22 @@ class CampoRotulado extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
+          Text.rich(
+              TextSpan(children: [
+                TextSpan(text: label),
+                if (obrigatorio)
+                  const TextSpan(text: ' *', style: TextStyle(color: AppColors.erro)),
+              ]),
               style: GoogleFonts.poppins(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                   color: AppColors.cinzaTexto)),
+          if (ajuda != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Text(ajuda!,
+                  style: GoogleFonts.poppins(fontSize: 11, color: AppColors.cinzaTexto)),
+            ),
           const SizedBox(height: 6),
           child,
         ],
@@ -1183,7 +1198,7 @@ class _DialogComunicadoInternoState extends State<_DialogComunicadoInterno> {
   @override
   Widget build(BuildContext context) {
     return SolicitacaoDialogShell(
-      titulo: 'Comunicado Interno',
+      titulo: 'Comunicação Interna',
       erro: _erro,
       enviando: _enviando,
       onEnviar: _enviar,

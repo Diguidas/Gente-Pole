@@ -702,13 +702,13 @@ class _CardVaga extends StatelessWidget {
                   const SizedBox(height: 6),
                   Row(
                     children: [
-                      if (vaga.localidade != null) ...[
+                      if (vaga.localidadeExibida != null) ...[
                         Icon(Icons.location_on_outlined,
                             size: 13, color: Colors.grey.shade400),
                         const SizedBox(width: 3),
                         Flexible(
                           child: Text(
-                            vaga.localidade!,
+                            vaga.localidadeExibida!,
                             style: GoogleFonts.poppins(
                                 fontSize: 11,
                                 color: Colors.grey.shade500),

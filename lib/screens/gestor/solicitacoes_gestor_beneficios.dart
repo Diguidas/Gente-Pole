@@ -7,7 +7,8 @@ import '../../core/mascara_real.dart';
 import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
 import '../../widgets/app_bar_gradiente.dart';
-import '../solicitacoes/solicitacoes_screen.dart' show decoracaoCampo;
+import '../solicitacoes/solicitacao_form_widgets.dart';
+import '../solicitacoes/solicitacoes_screen.dart' show CampoRotulado, decoracaoCampo;
 import 'pedido_valor_planilha.dart';
 
 /// Porta de `solicitacoes_gestor_beneficios.dart` do gentepole_admin: os 4 cards de valor da
@@ -81,6 +82,12 @@ double? _numero(String t) {
   if (s.isEmpty) return null;
   if (s.contains(',')) s = s.replaceAll('.', '').replaceAll(',', '.');
   return double.tryParse(s);
+}
+
+/// Texto vindo de planilha/importação -> "R$ 1.234,56" (vazio se não for número), para o campo com máscara.
+String _fmtReais(String? t) {
+  final n = _numero(t ?? '');
+  return n == null ? '' : MascaraReal.formatarReais(n);
 }
 
 String _brl(double v) => 'R\$ ${v.toStringAsFixed(2).replaceAll('.', ',')}';
@@ -165,10 +172,10 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
         if (c == null) continue;
         final l = _Linha(c);
         if (_p == TipoPedidoValor.kpi) {
-          l.valor.text = e.value['KPI'] ?? '';
+          l.valor.text = _fmtReais(e.value['KPI']);
         } else {
           for (final k in _camposApontamento) {
-            l.apontamento[k]!.text = e.value[k] ?? '';
+            l.apontamento[k]!.text = _fmtReais(e.value[k]);
           }
         }
         _linhas.add(l);
@@ -189,7 +196,9 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
   /// KPI e Apontamento: não escolhe colaborador na tela, tudo vem da planilha.
   Widget _etapaPlanilha() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _titulo('1. Envie a planilha', 'Baixe o modelo, preencha e suba. Os colaboradores e valores entram sozinhos.'),
+      const SecaoFormulario(
+          titulo: '1. Envie a planilha',
+          descricao: 'Baixe o modelo, preencha e suba. Os colaboradores e valores entram sozinhos.'),
       Wrap(spacing: 8, runSpacing: 6, children: [
         OutlinedButton.icon(
             onPressed: _baixarModelo,
@@ -341,6 +350,10 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
             children: [
               Text(_p.subtitulo, style: GoogleFonts.poppins(fontSize: 12.5, color: AppColors.cinzaTexto)),
               const SizedBox(height: 12),
+              CartaoSolicitante(
+                nome: widget.gestor.nome,
+                detalhes: ['Matrícula ${widget.gestor.matricula}', widget.gestor.cargo ?? '', widget.gestor.setor ?? ''],
+              ),
               if (!_etapaValores) _etapaEscolha() else _etapaInformar(),
             ],
           ),
@@ -382,14 +395,6 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
     );
   }
 
-  Widget _titulo(String t, [String? d]) => Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(t, style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
-          if (d != null) Text(d, style: GoogleFonts.poppins(fontSize: 11.5, color: AppColors.cinzaTexto)),
-        ]),
-      );
-
   // ── Passo 1 ──────────────────────────────────────────────────────────────
   Widget _etapaEscolha() {
     if (_temPlanilha) return _etapaPlanilha();
@@ -399,7 +404,9 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
         .toList();
     final todosMarcados = lista.isNotEmpty && lista.every((c) => _selecionados.contains(c.id));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _titulo('1. Escolha os colaboradores', 'Marque quem entra no pedido. Os valores vêm no próximo passo.'),
+      const SecaoFormulario(
+          titulo: '1. Escolha os colaboradores',
+          descricao: 'Marque quem entra no pedido. Os valores vêm no próximo passo.'),
       TextField(
         controller: _buscaCtrl,
         decoration: decoracaoCampo(hint: 'Buscar por nome ou matrícula').copyWith(
@@ -459,11 +466,14 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
     final total = _linhas.fold(0.0, (s, l) => s + _valorDe(l));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Expanded(child: _titulo('2. Informe os valores', 'Só o valor de cada colaborador. A conta razão vem do centro de custo.')),
+        const Expanded(
+            child: SecaoFormulario(
+                titulo: '2. Informe os valores',
+                descricao: 'Só o valor de cada colaborador. A conta razão vem do centro de custo.')),
         TextButton.icon(
           onPressed: () => setState(() => _etapaValores = false),
           icon: const Icon(Icons.arrow_back, size: 16),
-          label: Text(_temPlanilha ? 'Subir outra planilha' : 'Alterar'),
+          label: Text(_temPlanilha ? 'Subir outra planilha' : 'Alterar colaboradores'),
         ),
       ]),
       if (_p == TipoPedidoValor.beneficioFixo || _p == TipoPedidoValor.apontamento)
@@ -481,11 +491,12 @@ class _PedidoValorScreenState extends State<PedidoValorScreen> {
           ),
         ),
       if (_p == TipoPedidoValor.valorExtra) ...[
-        Text('Serviço / motivo do valor *',
-            style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.cinzaTexto)),
-        const SizedBox(height: 6),
-        TextField(controller: _descricaoCtrl, maxLines: 3, decoration: decoracaoCampo(hint: 'O que será feito e por que precisa do valor')),
-        const SizedBox(height: 14),
+        CampoRotulado(
+          label: 'Serviço / motivo do valor',
+          obrigatorio: true,
+          ajuda: 'O que será feito para a empresa e por que precisa do valor.',
+          child: TextField(controller: _descricaoCtrl, maxLines: 3, decoration: decoracaoCampo()),
+        ),
       ],
       for (final l in _linhas) _linhaWidget(l),
       Align(

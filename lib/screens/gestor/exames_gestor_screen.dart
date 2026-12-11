@@ -41,6 +41,15 @@ class _ExamesGestorScreenState extends State<ExamesGestorScreen> {
       _erro = null;
     });
     try {
+      final setores = await _api.buscarSetoresEfetivosDoGestor();
+      if (!mounted) return;
+      if (setores.isEmpty) {
+        setState(() {
+          _erro = 'Nenhum setor associado a este gestor.';
+          _loading = false;
+        });
+        return;
+      }
       final exames = await _api.listarExamesAguardandoConfirmacao();
       if (!mounted) return;
       setState(() {
@@ -156,7 +165,11 @@ class _ExamesGestorScreenState extends State<ExamesGestorScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FC),
-      appBar: const AppBarGradiente(titulo: 'Exames'),
+      appBar: const AppBarGradiente(
+        titulo: 'Exames',
+        subtitulo:
+            'Autorize ou negue a data dos exames marcados pelo SESMT para sua equipe',
+      ),
       body: _loading
           ? const Center(
               child: CircularProgressIndicator(color: AppColors.magenta))

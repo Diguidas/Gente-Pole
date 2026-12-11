@@ -46,7 +46,7 @@ const Map<String, String> rotulosTiposSolicitacao = {
   'beneficio_fixo': 'Adesão de Benefício (Fixo Mensal)',
   'valor_extra': 'Valor Extra',
   'apontamento_beneficios': 'Apontamento de Benefícios Mensal',
-  'comunicado_interno': 'Comunicado Interno',
+  'comunicado_interno': 'Comunicação Interna',
   'incentivo_educacional': 'Incentivo Educacional',
   'cracha': 'Crachá',
   'reembolso_sesmt': 'Reembolso SESMT',

@@ -23,13 +23,13 @@ const Map<String, String> _labelTipoSolicitacaoAprovacao = {
 // Uber (comum e fixo) agora é aqui (DP cuida); Móveis Administrativos e Rota diária
 // ficam na tela Facilites (facilites_gestor_screen.dart), como no web.
 const Map<String, String> _labelTipoSolicitacaoGestor = {
-  'liberacao_saida': 'Aprovar Liberação',
   'kpi': 'KPI',
   'beneficio_fixo': 'Adesão de Benefício (Fixo Mensal)',
   'valor_extra': 'Valor Extra',
   'apontamento_beneficios': 'Apontamento de Benefícios Mensal',
   'uber': 'Uber',
   'adiantamento_13': 'Adiantamento de 13º',
+  'liberacao_saida': 'Aprovar Liberação',
 };
 
 const Map<String, IconData> _iconeTipoSolicitacaoGestor = {
@@ -80,7 +80,7 @@ class _SolicitacoesGestorScreenState extends State<SolicitacoesGestorScreen> {
     // abriu direto (Móveis, Swile, Uber, Adiantamento de 13º).
     final results = await Future.wait([
       _api.listarSolicitacoes(gestorId: gestor.id),
-      _api.listarSolicitacoes(abertoPorId: gestor.id),
+      _api.listarSolicitacoes(abertoPorId: gestor.id, abertoPorPapel: 'gestor'),
     ]);
     final porId = <int, Map<String, dynamic>>{};
     for (final lista in results) {
@@ -241,7 +241,7 @@ class _SolicitacoesGestorScreenState extends State<SolicitacoesGestorScreen> {
     await _api.aprovarSolicitacaoGestor(s['id'] as int);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Solicitação aprovada e enviada ao RH.'),
+        content: Text('Solicitação aprovada e encaminhada.'),
         backgroundColor: AppColors.sucesso,
       ));
     }

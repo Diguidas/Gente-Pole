@@ -7,6 +7,7 @@ import '../../core/app_theme.dart';
 import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
 import '../../widgets/app_bar_gradiente.dart';
+import 'solicitacao_form_widgets.dart';
 import 'solicitacoes_screen.dart'
     show CampoRotulado, SolicitacaoDialogShell, decoracaoCampo, codigoSolicitacao;
 
@@ -124,19 +125,19 @@ class _DialogManutencaoPredialState extends State<DialogManutencaoPredial> {
 
   Future<void> _carregarSetores() async {
     final g = widget.gestor;
-    final porSetor = <String, String>{};
+    var lista = <Map<String, String>>[];
     try {
-      final equipe = await widget.api.buscarMinhaEquipe();
-      for (final c in equipe) {
-        final setor = (c.setor ?? '').trim();
-        if (setor.isNotEmpty && !porSetor.containsKey(setor)) porSetor[setor] = (c.codCentro ?? '').trim();
-        if (setor.isNotEmpty && (porSetor[setor] ?? '').isEmpty) porSetor[setor] = (c.codCentro ?? '').trim();
-      }
+      final centros = await widget.api.listarCentrosCustoDoLider(g.id, g.matricula, g.codCentro, g.setor);
+      lista = [
+        for (final c in centros)
+          if ((c['setor'] ?? '').isNotEmpty) {'cod': c['cod'] ?? '', 'setor': c['setor']!},
+      ];
     } catch (_) {}
-    final proprio = (g.setor ?? '').trim();
-    if (proprio.isNotEmpty && !porSetor.containsKey(proprio)) porSetor[proprio] = (g.codCentro ?? '').trim();
-    final lista = [for (final e in porSetor.entries) {'cod': e.value, 'setor': e.key}]
-      ..sort((a, b) => a['setor']!.compareTo(b['setor']!));
+    // Sem equipe cadastrada: cai no setor do próprio gestor.
+    if (lista.isEmpty && (g.setor ?? '').trim().isNotEmpty) {
+      lista = [{'cod': g.codCentro ?? '', 'setor': g.setor!}];
+    }
+    lista.sort((a, b) => a['setor']!.compareTo(b['setor']!));
     if (!mounted) return;
     setState(() {
       _setores = lista;
@@ -224,8 +225,15 @@ class _DialogManutencaoPredialState extends State<DialogManutencaoPredial> {
       onEnviar: _enviar,
       labelBotao: 'Enviar solicitação',
       campos: [
+        CartaoSolicitante(
+          nome: widget.gestor.nome,
+          detalhes: ['Matrícula ${widget.gestor.matricula}', widget.gestor.cargo ?? '', widget.gestor.setor ?? ''],
+          cor: AppColors.laranja,
+        ),
+        const SecaoFormulario(titulo: 'O que você precisa', descricao: 'Escolha o tipo e o setor atendido.'),
         CampoRotulado(
-          label: 'Tipo de solicitação *',
+          label: 'Tipo de solicitação',
+          obrigatorio: true,
           child: Wrap(spacing: 8, runSpacing: 8, children: [
             for (final t in _tiposManutencaoPredial)
               ChoiceChip(
@@ -237,7 +245,8 @@ class _DialogManutencaoPredialState extends State<DialogManutencaoPredial> {
           ]),
         ),
         CampoRotulado(
-          label: 'Setor *',
+          label: 'Setor',
+          obrigatorio: true,
           child: DropdownButtonFormField<Map<String, String>>(
             value: _setorSel,
             isExpanded: true,
@@ -252,20 +261,26 @@ class _DialogManutencaoPredialState extends State<DialogManutencaoPredial> {
           ),
         ),
         CampoRotulado(
-          label: 'Centro de custo * (vem do setor, mas você pode alterar)',
+          label: 'Centro de custo',
+          obrigatorio: true,
+          ajuda: 'Vem do setor escolhido, mas você pode alterar.',
           child: TextField(controller: _centroCustoCtrl, decoration: decoracaoCampo(hint: 'Informe o centro de custo')),
         ),
+        const SecaoFormulario(titulo: 'Detalhes', descricao: 'Quanto mais claro, mais rápido o atendimento.'),
         CampoRotulado(
-          label: 'Descrição *',
+          label: 'Descrição',
+          obrigatorio: true,
           child: TextField(
             controller: _descricaoCtrl,
             maxLines: 5,
             maxLength: _maxDescricao,
+            onChanged: (_) => setState(() {}),
             decoration: decoracaoCampo(hint: 'Descreva a situação / o serviço necessário'),
           ),
         ),
         CampoRotulado(
           label: 'Fotos e vídeos (opcional, até $_maxFotos)',
+          ajuda: 'Ajudam a equipe a entender o problema. Ficam nos anexos "Antes". Errou um arquivo? Remova no X.',
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             OutlinedButton.icon(
               onPressed: _fotos.length >= _maxFotos ? null : _escolherFotos,

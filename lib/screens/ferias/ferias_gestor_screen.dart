@@ -501,7 +501,16 @@ class _FeriasGestorScreenState extends State<FeriasGestorScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8F9FC),
-      appBar: const AppBarGradiente(titulo: 'Gestão de Férias'),
+      appBar: AppBarGradiente(
+        titulo: 'Gestão de Férias',
+        actions: [
+          IconButton(
+            tooltip: 'Atualizar',
+            onPressed: _carregar,
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+          ),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
         child: _carregando

@@ -1,5 +1,9 @@
 import 'package:gentepole/core/nome_foto.dart';
+import 'dart:io';
+import 'package:excel/excel.dart' hide Border, BorderStyle, Sheet;
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../core/app_theme.dart';
@@ -146,6 +150,115 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
     );
   }
 
+  String _dataBr(String? iso) {
+    final d = DateTime.tryParse(iso ?? '');
+    if (d == null) return '';
+    String p(int n) => n.toString().padLeft(2, '0');
+    return '${p(d.day)}/${p(d.month)}/${d.year}';
+  }
+
+  /// Gera o Excel da equipe (respeitando a busca/filtro) e abre o compartilhar.
+  Future<void> _baixarExcel(List<ColaboradorModel> equipe) async {
+    final lista = [...equipe]..sort((a, b) {
+        final c = (a.setor ?? '').toLowerCase().compareTo((b.setor ?? '').toLowerCase());
+        return c != 0 ? c : a.nome.toLowerCase().compareTo(b.nome.toLowerCase());
+      });
+    if (lista.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Não há colaboradores para baixar.',
+              style: GoogleFonts.poppins())));
+      return;
+    }
+    try {
+      final ids = [for (final c in lista) c.id];
+      final horarios = <int, String>{};
+      final emails = <int, String>{};
+      final client = Supabase.instance.client;
+      for (var i = 0; i < ids.length; i += 200) {
+        final fatia = ids.sublist(i, i + 200 > ids.length ? ids.length : i + 200);
+        try {
+          final res = await client
+              .from('colaboradores')
+              .select('id, horario_trabalho')
+              .inFilter('id', fatia);
+          for (final r in res as List) {
+            horarios[(r['id'] as num).toInt()] = '${r['horario_trabalho'] ?? ''}';
+          }
+        } catch (_) {}
+        try {
+          final r = await client.rpc('app_contato_de', params: {'p_ids': fatia}) as List;
+          for (final x in r) {
+            final id = (x['id'] ?? x['colaborador_id']) as num?;
+            if (id != null) emails[id.toInt()] = '${x['email'] ?? ''}';
+          }
+        } catch (_) {}
+      }
+
+      final excel = Excel.createExcel();
+      final sheet = excel['Minha equipe'];
+      excel.delete('Sheet1');
+      const cabecalhos = [
+        'Matrícula', 'Nome', 'Cargo', 'Setor', 'Data de admissão', 'Data de nascimento',
+        'Horário de trabalho', 'E-mail', 'Padrão de acesso', 'Humor médio (7 dias)', 'Situação',
+      ];
+      final estilo = CellStyle(bold: true);
+      for (var c = 0; c < cabecalhos.length; c++) {
+        final cel = sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0));
+        cel.value = TextCellValue(cabecalhos[c]);
+        cel.cellStyle = estilo;
+      }
+      for (var i = 0; i < lista.length; i++) {
+        final colab = lista[i];
+        final e = _engajamento[colab.id];
+        final q = (e?['humor_qtd'] as num?)?.toInt() ?? 0;
+        final humor =
+            q == 0 ? '' : (((e?['humor_soma'] as num?) ?? 0) / q).toStringAsFixed(1);
+        final valores = <String>[
+          colab.matricula,
+          colab.nome,
+          colab.cargo ?? '',
+          colab.setor ?? '',
+          _dataBr(colab.dataAdmissao),
+          _dataBr(colab.dataNascimento),
+          horarios[colab.id] ?? '',
+          emails[colab.id] ?? '',
+          e == null ? '' : (_padroesAcesso['${e['padrao']}']?.rotulo ?? ''),
+          humor,
+          _situacoes[colab.id] ?? '',
+        ];
+        for (var c = 0; c < valores.length; c++) {
+          sheet
+              .cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: i + 1))
+              .value = TextCellValue(valores[c]);
+        }
+      }
+      for (var c = 0; c < cabecalhos.length; c++) {
+        sheet.setColumnWidth(c, c == 1 || c == 2 || c == 3 || c == 6 || c == 7 ? 34 : 18);
+      }
+      final bytes = excel.encode();
+      if (bytes == null) return;
+      final hoje = DateTime.now();
+      String p(int n) => n.toString().padLeft(2, '0');
+      final nomeArquivo =
+          'minha_equipe_${hoje.year}-${p(hoje.month)}-${p(hoje.day)}.xlsx';
+      final dir = await getTemporaryDirectory();
+      final arq = File('${dir.path}/$nomeArquivo');
+      await arq.writeAsBytes(bytes, flush: true);
+      await SharePlus.instance.share(ShareParams(
+        files: [
+          XFile(arq.path,
+              mimeType:
+                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        ],
+        subject: nomeArquivo,
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Erro ao gerar o Excel: $e', style: GoogleFonts.poppins())));
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -264,6 +377,13 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
                                 color: Colors.white,
                                 fontSize: 20,
                                 fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              'Colaboradores do seu setor',
+                              style: GoogleFonts.poppins(
+                                color: Colors.white70,
+                                fontSize: 12,
                               ),
                             ),
                           ],
@@ -393,7 +513,17 @@ class _MinhaEquipeScreenState extends State<MinhaEquipeScreen> {
                                 ),
                               ),
                               _filtroSituacaoChips(equipeCompleta),
-                              const SizedBox(height: 16),
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton.icon(
+                                  onPressed: () => _baixarExcel(equipe),
+                                  icon: const Icon(Icons.download_rounded, size: 18),
+                                  label: Text('Baixar Excel',
+                                      style: GoogleFonts.poppins(fontSize: 12.5)),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
                               Text(
                                 '${equipe.length} colaborador${equipe.length == 1 ? '' : 'es'}',
                                 style: GoogleFonts.poppins(

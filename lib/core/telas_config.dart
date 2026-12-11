@@ -37,6 +37,7 @@ const chaveTelaPorTitulo = <String, String>{
   'Gestão de Equipe': 'gestor',
   'Lojinha': 'lojinha_colab',
   'Bazar Sustentável': 'bazar_sustentavel_colab',
+  'Comercial': 'comercial_colab',
   'Locomoção': 'meus_veiculos_colab',
   'Visitantes': 'visitantes_colab',
   'Parabéns': 'aniversariantes_colab',

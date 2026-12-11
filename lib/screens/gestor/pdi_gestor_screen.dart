@@ -1,4 +1,5 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -187,13 +188,19 @@ class _PdiGestorScreenState extends State<PdiGestorScreen> {
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
                     children: [
                       Text(
-                          'Você vê e edita os PDIs de quem está abaixo de você. O RH acompanha os mesmos PDIs.',
+                          'Você vê e edita os PDIs de quem está abaixo de você na hierarquia. O RH acompanha os mesmos PDIs.',
                           style: AppTextStyles.corpoMinimo),
                       const SizedBox(height: 12),
                       SegmentedButton<bool>(
-                        segments: const [
-                          ButtonSegment(value: false, label: Text('Em andamento')),
-                          ButtonSegment(value: true, label: Text('Histórico')),
+                        segments: [
+                          ButtonSegment(
+                              value: false,
+                              label: Text(
+                                  'Em andamento (${_pdis.where((g) => !_pdiEncerrado(g)).length})')),
+                          ButtonSegment(
+                              value: true,
+                              label: Text(
+                                  'Histórico (${_pdis.where(_pdiEncerrado).length})')),
                         ],
                         selected: {_verHistorico},
                         onSelectionChanged: (v) =>
@@ -204,7 +211,7 @@ class _PdiGestorScreenState extends State<PdiGestorScreen> {
                         Padding(
                           padding: const EdgeInsets.all(24),
                           child: Text(
-                              'Nenhum colaborador da sua equipe direta para criar PDI.',
+                              'Nenhum colaborador abaixo de você para criar PDI.',
                               textAlign: TextAlign.center,
                               style: AppTextStyles.corpoCinza),
                         )
@@ -213,8 +220,8 @@ class _PdiGestorScreenState extends State<PdiGestorScreen> {
                           padding: const EdgeInsets.all(24),
                           child: Text(
                               _verHistorico
-                                  ? 'Nenhum PDI encerrado ainda.'
-                                  : 'Nenhum PDI em andamento. Toque em "Novo PDI" para criar.',
+                                  ? 'Nenhum PDI concluído ou cancelado ainda.'
+                                  : 'Nenhum PDI em andamento.\nClique em "Novo PDI" para criar um.',
                               textAlign: TextAlign.center,
                               style: AppTextStyles.corpoCinza),
                         )
@@ -254,7 +261,7 @@ class _PdiGestorScreenState extends State<PdiGestorScreen> {
               style: AppTextStyles.corpoMedio.copyWith(fontWeight: FontWeight.w700)),
           subtitle: Text(g['titulo'] as String? ?? 'PDI',
               style: AppTextStyles.corpoMinimo),
-          trailing: Text(acoes.isEmpty ? 'Sem ações' : '$feitas/${acoes.length} ações',
+          trailing: Text(acoes.isEmpty ? 'Sem ações ainda' : '$feitas de ${acoes.length} ações concluídas',
               style: AppTextStyles.corpoMinimo
                   .copyWith(fontWeight: FontWeight.w600, color: AppColors.laranja)),
         ),
@@ -288,7 +295,7 @@ Future<(String, String?)?> _dialogoNovoPdi(BuildContext context, String nome) {
             TextField(
               controller: tituloCtrl,
               decoration: const InputDecoration(
-                  hintText: 'Título. Ex: PDI - AVD 2026.1, Plano de Liderança'),
+                  hintText: 'Título. Ex: PDI - AVD 2026.1, Plano de Liderança...'),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -455,19 +462,19 @@ class _PdiDetalheScreenState extends State<_PdiDetalheScreen> {
                     const InputDecoration(hintText: 'Título. Ex: Curso Gestão do tempo'),
               ),
               const SizedBox(height: 12),
-              Text('Tipo',
-                  style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                children: _tiposPlano.entries
-                    .map((e) => ChoiceChip(
-                          label: Text(e.value, style: GoogleFonts.poppins(fontSize: 12)),
-                          selected: tipo == e.key,
-                          selectedColor: AppColors.laranja.withOpacity(0.15),
-                          onSelected: (_) => setStateDialog(() => tipo = e.key),
-                        ))
-                    .toList(),
+              DropdownButtonFormField<String>(
+                value: tipo,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                    labelText: 'Tipo de desenvolvimento', isDense: true),
+                items: [
+                  for (final e in _tiposPlano.entries)
+                    DropdownMenuItem(
+                        value: e.key,
+                        child: Text(e.value,
+                            style: GoogleFonts.poppins(fontSize: 13))),
+                ],
+                onChanged: (v) => setStateDialog(() => tipo = v ?? 'tecnico'),
               ),
             ],
           ),
@@ -516,6 +523,30 @@ class _PdiDetalheScreenState extends State<_PdiDetalheScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final r = await _escolherDoCatalogoPdi(ctx);
+                      if (r == null) return;
+                      setStateDialog(() {
+                        descCtrl.text = '${r['titulo']}';
+                        final l = (r['link'] ?? '').toString().trim();
+                        if (l.isNotEmpty) linkCtrl.text = l;
+                        final m = _modalidadePdiDoCatalogo(r);
+                        if (m != null && _modalidadesAcao.containsKey(m)) {
+                          modalidade = m;
+                        }
+                      });
+                    },
+                    icon: const Icon(Icons.search_rounded, size: 18),
+                    label: Text('Buscar na biblioteca',
+                        style: GoogleFonts.poppins(fontSize: 12.5)),
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.laranja),
+                  ),
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: descCtrl,
                   decoration: const InputDecoration(hintText: 'O que precisa ser feito?'),
@@ -530,7 +561,7 @@ class _PdiDetalheScreenState extends State<_PdiDetalheScreen> {
                 DropdownButtonFormField<String>(
                   value: modalidade,
                   isExpanded: true,
-                  hint: const Text('Modalidade (opcional)'),
+                  hint: const Text('Modalidade: selecione (opcional)'),
                   items: [
                     for (final e in _modalidadesAcao.entries)
                       DropdownMenuItem(value: e.key, child: Text(e.value)),
@@ -550,7 +581,7 @@ class _PdiDetalheScreenState extends State<_PdiDetalheScreen> {
                   },
                   icon: const Icon(Icons.event_outlined, size: 18),
                   label: Text(prazo == null
-                      ? 'Prazo (opcional)'
+                      ? 'Prazo (DD/MM/AAAA)'
                       : 'Prazo: ${_dataBr(prazo!.toIso8601String())}'),
                 ),
               ],
@@ -579,6 +610,15 @@ class _PdiDetalheScreenState extends State<_PdiDetalheScreen> {
           modalidade: modalidade,
         );
         await _carregar();
+      } on PostgrestException catch (e) {
+        if (!mounted) return;
+        if (e.code == '23503') {
+          _erroSnack(context,
+              'Esse plano não existe mais (foi excluído). A tela foi atualizada.');
+          await _carregar();
+          return;
+        }
+        _erroSnack(context, 'Erro ao adicionar ação: $e');
       } catch (e) {
         _erroSnack(context, 'Erro ao adicionar ação: $e');
       }
@@ -587,7 +627,7 @@ class _PdiDetalheScreenState extends State<_PdiDetalheScreen> {
 
   Future<void> _excluirPlano(int planoId) async {
     if (!await _confirmar('Excluir plano',
-        'Excluir esse plano? As ações e o termo vinculados também serão apagados. Não dá para desfazer.')) {
+        'Excluir esse plano de desenvolvimento? Todas as ações e o termo de compromisso vinculados também serão apagados. Essa ação não pode ser desfeita.')) {
       return;
     }
     try {
@@ -600,7 +640,7 @@ class _PdiDetalheScreenState extends State<_PdiDetalheScreen> {
 
   Future<void> _excluirPdi() async {
     if (!await _confirmar('Excluir PDI',
-        'Excluir este PDI? Todos os planos, ações e termos também serão apagados. Não dá para desfazer.')) {
+        'Excluir este PDI? Todos os planos, ações e termos de compromisso vinculados também serão apagados. Essa ação não pode ser desfeita.')) {
       return;
     }
     try {
@@ -755,7 +795,7 @@ class _PdiDetalheScreenState extends State<_PdiDetalheScreen> {
         ],
         const SizedBox(height: 16),
         if (planos.isEmpty)
-          Text('Nenhum plano ainda. Toque em "Novo plano".',
+          Text('Nenhum plano de desenvolvimento ainda.',
               style: AppTextStyles.corpoCinza),
         ...planos.map(_blocoPlano),
         _blocoTermo(g),
@@ -835,6 +875,17 @@ class _PdiDetalheScreenState extends State<_PdiDetalheScreen> {
                 Text('Prazo: ${_dataBr(a['prazo'] as String)}',
                     style: AppTextStyles.corpoMinimo),
               if (modalidade != null) Text(modalidade, style: AppTextStyles.corpoMinimo),
+              if (((a['anexo_nome'] as String?) ?? '').isNotEmpty &&
+                  ((a['anexo_url'] as String?) ?? '').isNotEmpty)
+                InkWell(
+                  onTap: () => _abrirUrl(a['anexo_url'] as String),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.attach_file_rounded,
+                        size: 13, color: AppColors.cinzaTexto),
+                    Text(a['anexo_nome'] as String,
+                        style: AppTextStyles.corpoMinimo),
+                  ]),
+                ),
               if (link.isNotEmpty)
                 InkWell(
                   onTap: () => _abrirUrl(link),
@@ -881,6 +932,180 @@ class _PdiDetalheScreenState extends State<_PdiDetalheScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+String _semAcento(String t) {
+  const de = 'áàâãäéèêëíìîïóòôõöúùûüçñ';
+  const para = 'aaaaaeeeeiiiiooooouuuucn';
+  var s = t.toLowerCase();
+  for (var i = 0; i < de.length; i++) {
+    s = s.replaceAll(de[i], para[i]);
+  }
+  return s;
+}
+
+/// Modalidade da ação (chave de `_modalidadesAcao`) que corresponde ao
+/// tipo/fonte de um item da Biblioteca de PDI; null se nada bater.
+String? _modalidadePdiDoCatalogo(Map<String, dynamic> i) {
+  final tipo = _semAcento('${i['tipo'] ?? ''}');
+  final fonte = _semAcento('${i['fonte'] ?? ''}');
+  if (fonte.startsWith('unipole') || tipo.contains('unipole')) return 'unipole';
+  if (tipo.contains('ebook') || tipo.contains('e-book')) return 'ebook';
+  if (tipo.contains('livro')) {
+    return tipo.contains('online') || tipo.contains('digital')
+        ? 'livro_online'
+        : 'livro_fisico';
+  }
+  if (tipo.contains('podcast')) return 'podcast';
+  if (tipo.contains('ted')) return 'ted_talk';
+  if (tipo.contains('serie')) return 'serie';
+  if (tipo.contains('filme')) return 'filme';
+  if (tipo.contains('video')) return 'video';
+  if (tipo.contains('webinar')) return 'webinar';
+  if (tipo.contains('artigo')) return 'artigo';
+  if (tipo.contains('benchmark')) return 'benchmarking';
+  if (tipo.contains('presencial')) return 'presencial';
+  if (tipo.contains('curso') || tipo.contains('trilha')) return 'curso_online';
+  if (tipo.contains('online')) return 'online';
+  return null;
+}
+
+/// Busca na Biblioteca de PDI (RPC `pdi_catalogo_listar_ativos`, igual ao
+/// painel web). Devolve o item escolhido ou null.
+Future<Map<String, dynamic>?> _escolherDoCatalogoPdi(BuildContext context) {
+  return showDialog<Map<String, dynamic>>(
+    context: context,
+    builder: (_) => const _PickerCatalogoPdi(),
+  );
+}
+
+class _PickerCatalogoPdi extends StatefulWidget {
+  const _PickerCatalogoPdi();
+
+  @override
+  State<_PickerCatalogoPdi> createState() => _PickerCatalogoPdiState();
+}
+
+class _PickerCatalogoPdiState extends State<_PickerCatalogoPdi> {
+  final _busca = TextEditingController();
+  List<Map<String, dynamic>> _itens = [];
+  bool _carregando = true;
+  String? _erro;
+
+  @override
+  void initState() {
+    super.initState();
+    ApiService().pdiCatalogoListarAtivos().then((l) {
+      if (!mounted) return;
+      setState(() {
+        _itens = [
+          for (final i in l)
+            if (i['ativo'] == true) i
+        ];
+        _carregando = false;
+      });
+    }).catchError((e) {
+      if (!mounted) return;
+      setState(() {
+        _erro = 'Não foi possível carregar a biblioteca: $e';
+        _carregando = false;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _busca.dispose();
+    super.dispose();
+  }
+
+  bool _casa(Map<String, dynamic> i, List<String> palavras) {
+    final a = _semAcento([
+      i['titulo'], i['tipo'], i['competencia'], i['comportamento'],
+      i['area'], i['descricao'],
+    ].where((x) => x != null).join(' '));
+    return palavras.every(a.contains);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palavras = _semAcento(_busca.text.trim())
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
+    final lista = palavras.isEmpty
+        ? _itens
+        : _itens.where((i) => _casa(i, palavras)).toList();
+    const maximo = 60;
+    return AlertDialog(
+      title: Text('Buscar na Biblioteca de PDI',
+          style: GoogleFonts.poppins(fontWeight: FontWeight.w700, fontSize: 15)),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: 420,
+        child: _carregando
+            ? const Center(
+                child: CircularProgressIndicator(color: AppColors.laranja))
+            : _erro != null
+                ? Center(child: Text(_erro!, style: AppTextStyles.corpoCinza))
+                : Column(children: [
+                    TextField(
+                      controller: _busca,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(
+                        hintText:
+                            'Buscar curso, palavra ou tema (ex.: liderança, excel)...',
+                        prefixIcon: Icon(Icons.search_rounded),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Expanded(
+                      child: lista.isEmpty
+                          ? Center(
+                              child: Text('Nenhum item encontrado.',
+                                  style: AppTextStyles.corpoCinza))
+                          : ListView(children: [
+                              for (final i in lista.take(maximo))
+                                ListTile(
+                                  dense: true,
+                                  title: Text('${i['titulo']}',
+                                      style: GoogleFonts.poppins(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600)),
+                                  subtitle: Text(
+                                      [
+                                        i['tipo'],
+                                        i['comportamento'] ?? i['competencia'],
+                                        i['area'],
+                                        i['carga_horaria'] == null
+                                            ? null
+                                            : '${i['carga_horaria']}h',
+                                      ]
+                                          .where((x) =>
+                                              x != null && '$x'.trim().isNotEmpty)
+                                          .join(' · '),
+                                      style: AppTextStyles.corpoMinimo),
+                                  onTap: () => Navigator.pop(context, i),
+                                ),
+                              if (lista.length > maximo)
+                                Padding(
+                                  padding: const EdgeInsets.all(10),
+                                  child: Text(
+                                      'Mostrando $maximo de ${lista.length}. Refine a busca.',
+                                      style: AppTextStyles.corpoMinimo),
+                                ),
+                            ]),
+                    ),
+                  ]),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancelar')),
+      ],
     );
   }
 }

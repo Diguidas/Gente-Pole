@@ -638,7 +638,8 @@ class _AvaliarEquipeScreenState extends State<AvaliarEquipeScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(templateId != null
             ? 'Esse template ainda não tem perguntas cadastradas.'
-            : 'Nenhuma pergunta cadastrada para a função "$funcao".'),
+            : 'Nenhuma pergunta cadastrada para a função "$funcao". '
+                'Cadastre em Performance → Perguntas por função.'),
       ));
       return;
     }

@@ -4,6 +4,8 @@ class VagaModel {
   final String? descricao;
   final String? departamento;
   final String? localidade;
+  /// Texto que o Seleção escolheu mostrar no lugar do setor (null = localidade).
+  final String? subtituloPortal;
   final String tipoContrato;
   final double? faixaSalarialMin;
   final double? faixaSalarialMax;
@@ -41,6 +43,7 @@ class VagaModel {
     this.descricao,
     this.departamento,
     this.localidade,
+    this.subtituloPortal,
     required this.tipoContrato,
     this.faixaSalarialMin,
     this.faixaSalarialMax,
@@ -70,6 +73,10 @@ class VagaModel {
     this.vagaLiderId,
   });
 
+  /// O que aparece como setor da vaga: o texto escolhido ou a localidade.
+  String? get localidadeExibida =>
+      (subtituloPortal ?? "").trim().isNotEmpty ? subtituloPortal!.trim() : localidade;
+
   factory VagaModel.fromJson(Map<String, dynamic> json) {
     return VagaModel(
       id: json['id'] as int,
@@ -77,6 +84,7 @@ class VagaModel {
       descricao: json['descricao'],
       departamento: json['departamento'],
       localidade: json['localidade'],
+      subtituloPortal: json['subtitulo_portal'],
       tipoContrato: json['tipo_contrato'] ?? 'CLT',
       faixaSalarialMin: (json['faixa_salarial_min'] as num?)?.toDouble(),
       faixaSalarialMax: (json['faixa_salarial_max'] as num?)?.toDouble(),

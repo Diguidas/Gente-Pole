@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:gentepole/core/telas_config.dart';
 import 'package:gentepole/screens/lojinha/lojinha_home_screen.dart';
 import 'package:gentepole/screens/bazar/bazar_sustentavel_screen.dart';
+import 'package:gentepole/screens/comercial/comercial_screen.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:gentepole/screens/cardapio/cardapio_screen.dart';
 import 'package:gentepole/screens/reserva_salas/reserva_salas_screen.dart';
 import 'package:gentepole/screens/ouvidoria/ouvidoria_screen.dart';
@@ -53,6 +55,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
   bool _massoterapiaDisponivel = false;
   bool _nutricaoDisponivel = false;
   bool _loadingPerfis = true;
+  bool _ehComercial = false;
 
   void _aoMudarTelasConfig() {
     if (mounted) setState(() {});
@@ -68,11 +71,20 @@ class _ServicosScreenState extends State<ServicosScreen> {
   void initState() {
     super.initState();
     _verificarPerfis();
+    _verificarComercial();
     TelasConfig.instance.addListener(_aoMudarTelasConfig);
     TelasConfig.instance.carregar();
     // Lojinha: aquece a consulta lenta do SAP ao abrir Serviços (e não no
     // login), para a Lojinha abrir mais rápido só para quem está perto dela.
     ApiService().precarregarLojinha().catchError((_) {});
+  }
+
+  /// Equipe do Comercial (painel > Comercial > Equipe do Comercial): vê o botão Comercial.
+  Future<void> _verificarComercial() async {
+    try {
+      final r = await Supabase.instance.client.rpc('comercial_sou_equipe');
+      if (mounted) setState(() => _ehComercial = r == true);
+    } catch (_) {}
   }
 
   Future<void> _verificarPerfis() async {
@@ -248,6 +260,25 @@ class _ServicosScreenState extends State<ServicosScreen> {
                                     telasLiberadas: _telasGestorLiberadas,
                                   ),
                                 ),
+                              ),
+                            ),
+                            _gap(24),
+                          ],
+
+                          // ── Comercial ─────────────────────────────────────
+                          if (_ehComercial) ...[
+                            _sectionLabel('Comercial', AppColors.laranja),
+                            _gap(10),
+                            _botaoServico(
+                              context,
+                              icone: Icons.storefront_outlined,
+                              titulo: 'Comercial',
+                              subtitulo: 'Acessos rápidos e roteirização',
+                              cor: AppColors.laranja,
+                              emBreve: false,
+                              onTap: () => Navigator.push(
+                                context,
+                                MaterialPageRoute(builder: (_) => const ComercialScreen()),
                               ),
                             ),
                             _gap(24),
