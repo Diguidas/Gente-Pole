@@ -266,7 +266,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                           ],
 
                           // ── Comercial ─────────────────────────────────────
-                          if (_ehComercial) ...[
+                          if (_ehComercial && !TelasConfig.instance.desligada('comercial_colab')) ...[
                             _sectionLabel('Comercial', AppColors.laranja),
                             _gap(10),
                             _botaoServico(
@@ -571,6 +571,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
                           _gap(28),
 
                           // ── Solicitações ──────────────────────────────────
+                          if (!TelasConfig.instance.desligada('solicitacoes_colab')) ...[
                           _sectionLabel('Solicitações', const Color(0xFF7C3AED)),
                           _gap(10),
 
@@ -588,8 +589,10 @@ class _ServicosScreenState extends State<ServicosScreen> {
                           ),
 
                           _gap(28),
+                          ],
 
                           // ── Chamados de TI ────────────────────────────────
+                          if (!TelasConfig.instance.desligada('abrir_chamado_ti_colab')) ...[
                           _sectionLabel('Suporte de TI', const Color(0xFFE64A19)),
                           _gap(10),
 
@@ -607,8 +610,9 @@ class _ServicosScreenState extends State<ServicosScreen> {
                           ),
 
                           _gap(28),
+                          ],
 
-                          if (!_loadingPerfis && _contrachequeAtivo) ...[
+                          if (!_loadingPerfis && _contrachequeAtivo && !TelasConfig.instance.desligada('contracheque_colab')) ...[
                             // ── Departamento Pessoal ───────────────────────────────
                             _sectionLabel('Departamento Pessoal', const Color(0xFF0F766E)),
                             _gap(10),
