@@ -4,6 +4,8 @@ import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:gentepole/core/app_theme.dart';
 import 'package:gentepole/widgets/app_bar_gradiente.dart';
+import 'package:gentepole/services/comercial_visitas_offline.dart';
+import 'comercial_widgets.dart';
 
 SupabaseClient get _db => Supabase.instance.client;
 
@@ -28,27 +30,65 @@ class ComercialRoteirizacaoScreen extends StatefulWidget {
   State<ComercialRoteirizacaoScreen> createState() => _ComercialRoteirizacaoScreenState();
 }
 
-class _ComercialRoteirizacaoScreenState extends State<ComercialRoteirizacaoScreen> {
+class _ComercialRoteirizacaoScreenState extends State<ComercialRoteirizacaoScreen> with WidgetsBindingObserver {
+  final _off = ComercialVisitasOffline.instance;
   bool _carregando = true, _ocupado = false;
+  bool _semConexao = false; // a última busca ao servidor falhou: mostrando o que está salvo no aparelho
+  bool _formBaixado = false; // o formulário já foi baixado alguma vez (precisa disso para iniciar offline)
   List<Map<String, dynamic>> _visitas = [];
   Map<String, dynamic>? _form;
   final _resp = <int, String>{};
-  Timer? _timer;
+  Timer? _timer, _timerEnvio;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _off.mudou.addListener(_aoMudarLocal);
     _carregar();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted && _ativa != null) setState(() {});
+    });
+    // Enquanto a tela está aberta, tenta enviar o que ficou pendente (sem sinal) a cada 20 s.
+    _timerEnvio = Timer.periodic(const Duration(seconds: 20), (_) async {
+      if (mounted && !_ocupado && await _off.temPendencia()) _carregar(silencioso: true);
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _off.mudou.removeListener(_aoMudarLocal);
     _timer?.cancel();
+    _timerEnvio?.cancel();
     super.dispose();
   }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _carregar(silencioso: true);
+  }
+
+  void _aoMudarLocal() {
+    if (mounted) _montarLista();
+  }
+
+  /// Junta o que veio do servidor (ou do cache) com o que está só no aparelho: o aparelho manda.
+  Future<void> _montarLista({List<Map<String, dynamic>>? doServidor}) async {
+    final locais = await _off.locais();
+    final ids = {for (final x in locais) '${x['client_id']}'};
+    final base = doServidor ?? _visitasServidor;
+    _visitasServidor = base;
+    final lista = [
+      ...locais,
+      ...base.where((x) => x['client_id'] == null || !ids.contains('${x['client_id']}')),
+    ];
+    if (mounted) setState(() => _visitas = lista);
+  }
+
+  List<Map<String, dynamic>> _visitasServidor = [];
+
+  bool get _temPendente => _visitas.any((v) => v['pendente'] == true);
 
   Map<String, dynamic>? get _ativa {
     for (final v in _visitas) {
@@ -62,15 +102,32 @@ class _ComercialRoteirizacaoScreenState extends State<ComercialRoteirizacaoScree
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg), backgroundColor: erro ? Colors.red[700] : Colors.green[700]));
   }
 
-  Future<void> _carregar() async {
+  /// Busca no servidor; sem sinal, abre com o que está salvo no aparelho. Com sinal, antes envia o que ficou pendente.
+  Future<void> _carregar({bool silencioso = false}) async {
+    var ok = false;
     try {
-      final r = await _db.rpc('comercial_minhas_visitas', params: {'p_limite': 30});
-      _visitas = List<Map<String, dynamic>>.from(r as List);
-      final f = await _db.rpc('comercial_meu_formulario');
+      var r = await _db.rpc('comercial_minhas_visitas', params: {'p_limite': 30}).timeout(const Duration(seconds: 10));
+      if (await _off.temPendencia() && await _off.sincronizar() > 0) {
+        r = await _db.rpc('comercial_minhas_visitas', params: {'p_limite': 30}).timeout(const Duration(seconds: 10));
+      }
+      final f = await _db.rpc('comercial_meu_formulario').timeout(const Duration(seconds: 10));
       _form = f is Map ? Map<String, dynamic>.from(f) : null;
+      final lista = List<Map<String, dynamic>>.from(r as List);
+      await _off.salvarCache(visitas: lista, form: _form);
+      _formBaixado = true;
+      _visitasServidor = lista;
+      ok = true;
     } catch (e) {
-      _aviso('Erro ao carregar: $e', erro: true);
+      final cv = await _off.visitasCache();
+      final cf = await _off.formCache();
+      _visitasServidor = cv;
+      _formBaixado = cf != null;
+      final f = cf?['form'];
+      _form = f is Map ? Map<String, dynamic>.from(f) : null;
+      if (!silencioso && e is PostgrestException) _aviso('Erro ao carregar: ${e.message}', erro: true);
     }
+    _semConexao = !ok;
+    await _montarLista(doServidor: _visitasServidor);
     if (mounted) setState(() => _carregando = false);
   }
 
@@ -87,16 +144,26 @@ class _ComercialRoteirizacaoScreenState extends State<ComercialRoteirizacaoScree
     return Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 25)));
   }
 
-  Future<void> _etapa(String rpc, Map<String, dynamic> params) async {
+  /// Grava a etapa NO APARELHO (hora e GPS do aparelho) e tenta enviar em seguida; sem sinal, fica na fila.
+  Future<void> _etapa(String etapa, String clientId) async {
     setState(() => _ocupado = true);
     try {
       final pos = await _posicao();
-      await _db.rpc(rpc, params: {...params, 'p_lat': pos.latitude, 'p_lng': pos.longitude});
-      await _carregar();
+      await _off.registrar(clientId, etapa, lat: pos.latitude, lng: pos.longitude);
+      await _enviarEmSegundoPlano();
     } catch (e) {
       _aviso(e is PostgrestException ? e.message : '$e', erro: true);
     } finally {
       if (mounted) setState(() => _ocupado = false);
+    }
+  }
+
+  Future<void> _enviarEmSegundoPlano() async {
+    final n = await _off.sincronizar();
+    if (n > 0) {
+      _carregar(silencioso: true);
+    } else if (mounted) {
+      setState(() => _semConexao = true);
     }
   }
 
@@ -114,10 +181,29 @@ class _ComercialRoteirizacaoScreenState extends State<ComercialRoteirizacaoScree
       ),
     );
     if (t == null || t.isEmpty) return;
-    await _etapa('comercial_visita_iniciar', {'p_titulo': t});
+    if (_ativa != null) {
+      _aviso('Você já tem uma visita em andamento. Finalize-a antes de iniciar outra.', erro: true);
+      return;
+    }
+    if (!_formBaixado) {
+      _aviso('Conecte-se à internet uma vez para baixar o formulário da visita e depois use offline.', erro: true);
+      return;
+    }
+    setState(() => _ocupado = true);
+    try {
+      final pos = await _posicao();
+      final fid = (_form?['id'] as num?)?.toInt();
+      await _off.iniciar(titulo: t, formularioId: fid, lat: pos.latitude, lng: pos.longitude);
+      await _enviarEmSegundoPlano();
+    } catch (e) {
+      _aviso(e is PostgrestException ? e.message : '$e', erro: true);
+    } finally {
+      if (mounted) setState(() => _ocupado = false);
+    }
   }
 
-  Future<void> _salvarFormulario(Map<String, dynamic> v) async {
+  Future<void> _salvarFormulario(Map<String, dynamic> v0) async {
+    final v = {...v0, 'client_id': await _off.garantirLocal(v0)};
     final perguntas = List<Map<String, dynamic>>.from((_form?['perguntas'] as List?) ?? []);
     final respostas = <Map<String, dynamic>>[];
     for (final p in perguntas) {
@@ -130,13 +216,9 @@ class _ComercialRoteirizacaoScreenState extends State<ComercialRoteirizacaoScree
     }
     setState(() => _ocupado = true);
     try {
-      if (perguntas.isEmpty) {
-        await _db.rpc('comercial_visita_pular_formulario', params: {'p_id': v['id']});
-      } else {
-        await _db.rpc('comercial_visita_responder', params: {'p_id': v['id'], 'p_respostas': respostas});
-      }
+      await _off.registrar('${v['client_id']}', perguntas.isEmpty ? 'pular' : 'responder', respostas: perguntas.isEmpty ? null : respostas);
       _resp.clear();
-      await _carregar();
+      await _enviarEmSegundoPlano();
     } catch (e) {
       _aviso(e is PostgrestException ? e.message : '$e', erro: true);
     } finally {
@@ -184,15 +266,39 @@ class _ComercialRoteirizacaoScreenState extends State<ComercialRoteirizacaoScree
     }
   }
 
+  /// Aviso no topo: sem conexão e/ou etapas aguardando envio.
+  Widget _faixaOffline() {
+    final erro = _visitas.map((x) => x['erro']).whereType<String>().firstOrNull;
+    final pend = _visitas.where((x) => x['pendente'] == true).length;
+    final texto = erro != null
+        ? 'Não foi possível enviar: $erro'
+        : pend > 0
+            ? 'Sem conexão: sua visita está salva no aparelho e será enviada assim que voltar o sinal (com a hora e o GPS de cada etapa).'
+            : 'Sem conexão: mostrando o que está salvo no aparelho. Você pode continuar a visita normalmente.';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: erro != null ? Colors.red[50] : Colors.orange[50], borderRadius: BorderRadius.circular(10), border: Border.all(color: erro != null ? Colors.red[200]! : Colors.orange[200]!)),
+      child: Row(children: [
+        Icon(erro != null ? Icons.error_outline : Icons.cloud_off_outlined, color: erro != null ? Colors.red[700] : Colors.orange[800]),
+        const SizedBox(width: 10),
+        Expanded(child: Text(texto, style: const TextStyle(fontSize: 12.5))),
+        if (pend > 0) TextButton(onPressed: _ocupado ? null : () => _carregar(), child: const Text('Enviar')),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final v = _ativa;
     final status = '${v?['status']}';
     return Scaffold(
+      backgroundColor: corFundoComercial,
       appBar: const AppBarGradiente(titulo: 'Roteirização'),
       body: _carregando
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.all(20), children: [
+              if (_semConexao || _temPendente) _faixaOffline(),
               if (v == null) ...[
                 const Text('Nenhuma visita em andamento.'),
                 const SizedBox(height: 12),
@@ -204,7 +310,7 @@ class _ComercialRoteirizacaoScreenState extends State<ComercialRoteirizacaoScree
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 36, color: AppColors.laranja)),
                 Text('Iniciada em ${_fmtDh(v['inicio_em'])}', style: const TextStyle(fontSize: 12)),
                 const SizedBox(height: 18),
-                if (status == 'iniciada') _botao('Fazer check-in', Icons.login, () => _etapa('comercial_visita_checkin', {'p_id': v['id']})),
+                if (status == 'iniciada') _botao('Fazer check-in', Icons.login, () async => _etapa('checkin', await _off.garantirLocal(v))),
                 if (status == 'em_visita') ...[
                   Text('Check-in feito em ${_fmtDh(v['checkin_em'])}. Responda o formulário:'),
                   const SizedBox(height: 12),
@@ -214,19 +320,23 @@ class _ComercialRoteirizacaoScreenState extends State<ComercialRoteirizacaoScree
                   ],
                   _botao('Salvar respostas', Icons.check, () => _salvarFormulario(v)),
                 ],
-                if (status == 'respondida') _botao('Fazer check-out', Icons.logout, () => _etapa('comercial_visita_checkout', {'p_id': v['id']})),
-                if (status == 'saiu') _botao('Finalizar visita', Icons.flag, () => _etapa('comercial_visita_finalizar', {'p_id': v['id']})),
+                if (status == 'respondida') _botao('Fazer check-out', Icons.logout, () async => _etapa('checkout', await _off.garantirLocal(v))),
+                if (status == 'saiu') _botao('Finalizar visita', Icons.flag, () async => _etapa('finalizar', await _off.garantirLocal(v))),
               ],
               const SizedBox(height: 28),
               const Text('Minhas visitas', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
               const SizedBox(height: 8),
               for (final x in _visitas.where((x) => x['status'] == 'finalizada'))
-                Card(
-                  child: ListTile(
-                    dense: true,
-                    title: Text('${x['titulo']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text('${_fmtDh(x['inicio_em'])} → ${_fmtDh(x['fim_em'])}'),
-                  ),
+                CartaoComercial(
+                  icone: Icons.place_outlined,
+                  titulo: '${x['titulo']}',
+                  subtitulo: '${_fmtDh(x['inicio_em'])} → ${_fmtDh(x['fim_em'])}',
+                  compacto: true,
+                  trailing: x['pendente'] == true
+                      ? const Tooltip(message: 'Aguardando envio', child: Icon(Icons.cloud_upload_outlined, color: Colors.orange))
+                      : (x['registrado_offline'] == true || x['offline'] == true)
+                          ? const Tooltip(message: 'Registrada offline', child: Icon(Icons.cloud_done_outlined, color: Colors.grey))
+                          : null,
                 ),
             ]),
     );

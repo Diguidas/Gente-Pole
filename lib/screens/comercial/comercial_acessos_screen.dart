@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
-import 'package:gentepole/core/app_theme.dart';
 import 'package:gentepole/widgets/app_bar_gradiente.dart';
+import 'comercial_widgets.dart';
 
 /// Comercial > Acessos rápidos: links cadastrados no painel (Comercial > Acessos rápidos),
 /// abertos dentro do app.
@@ -36,6 +36,7 @@ class _ComercialAcessosScreenState extends State<ComercialAcessosScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: corFundoComercial,
       appBar: const AppBarGradiente(titulo: 'Acessos rápidos'),
       body: _carregando
           ? const Center(child: CircularProgressIndicator())
@@ -45,17 +46,13 @@ class _ComercialAcessosScreenState extends State<ComercialAcessosScreen> {
                   onRefresh: _carregar,
                   child: ListView(padding: const EdgeInsets.all(20), children: [
                     for (final l in _links)
-                      Card(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                          leading: const Icon(Icons.bolt_outlined, color: AppColors.laranja),
-                          title: Text('${l['nome']}', style: const TextStyle(fontWeight: FontWeight.w600)),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => _LinkWebScreen(nome: '${l['nome']}', url: '${l['url']}')),
-                          ),
+                      CartaoComercial(
+                        icone: Icons.bolt_outlined,
+                        titulo: '${l['nome']}',
+                        compacto: true,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => _LinkWebScreen(nome: '${l['nome']}', url: '${l['url']}')),
                         ),
                       ),
                   ]),

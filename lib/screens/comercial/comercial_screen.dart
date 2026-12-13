@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:gentepole/core/app_theme.dart';
 import 'package:gentepole/widgets/app_bar_gradiente.dart';
+import 'comercial_widgets.dart';
 import 'comercial_acessos_screen.dart';
 import 'comercial_roteirizacao_screen.dart';
 
@@ -31,25 +31,17 @@ class _ComercialScreenState extends State<ComercialScreen> {
     if (mounted) setState(() => _carregando = false);
   }
 
-  Widget _opcao(IconData icone, String titulo, String sub, Widget tela) => Card(
-        margin: const EdgeInsets.only(bottom: 14),
-        child: ListTile(
-          contentPadding: const EdgeInsets.all(16),
-          leading: CircleAvatar(
-            radius: 24,
-            backgroundColor: AppColors.laranja.withValues(alpha: 0.12),
-            child: Icon(icone, color: AppColors.laranja),
-          ),
-          title: Text(titulo, style: const TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text(sub),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => tela)),
-        ),
+  Widget _opcao(IconData icone, String titulo, String sub, Widget tela) => CartaoComercial(
+        icone: icone,
+        titulo: titulo,
+        subtitulo: sub,
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => tela)),
       );
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: corFundoComercial,
       appBar: const AppBarGradiente(titulo: 'Comercial'),
       body: _carregando
           ? const Center(child: CircularProgressIndicator())

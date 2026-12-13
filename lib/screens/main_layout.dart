@@ -6,6 +6,7 @@ import 'package:gentepole/screens/feed/feed_screen.dart';
 import '../core/app_theme.dart';
 import '../core/app_navigator.dart';
 import 'aniversariante_screen.dart';
+import '../services/comercial_visitas_offline.dart';
 import 'perfil_screen.dart';
 import 'servicos_screen.dart';
 import 'atalhos/atalhos_sheet.dart';
@@ -80,7 +81,16 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
       _verificarAcesso();
       _registrarAcesso();
       ContratosPendentes.verificar(context);
+      _enviarVisitasComercialPendentes();
     }
+  }
+
+  /// Roteirização do Comercial: envia as etapas gravadas sem sinal (se houver).
+  Future<void> _enviarVisitasComercialPendentes() async {
+    try {
+      final o = ComercialVisitasOffline.instance;
+      if (await o.temPendencia()) await o.sincronizar();
+    } catch (_) {}
   }
 
   void _registrarAcesso() {
