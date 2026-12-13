@@ -205,9 +205,12 @@ class LojinhaFilaService extends ChangeNotifier {
         if (c is! Map) continue;
         final nome = '${c['descricao'] ?? c['produto'] ?? ''}'.trim();
         final saiu = num.tryParse('${c['atendido']}') ?? 0;
-        cortes.add(saiu > 0
-            ? '$nome (pediu ${c['solicitado']}, saiu $saiu)'
-            : '$nome (sem estoque, tirado do pedido)');
+        final recusado = '${c['motivo'] ?? ''}'.startsWith('RECUSADO');
+        cortes.add(recusado
+            ? '$nome (não foi possível atender)'
+            : saiu > 0
+                ? '$nome (pediu ${c['solicitado']}, saiu $saiu)'
+                : '$nome (sem estoque, tirado do pedido)');
       }
     }
     _numerosConfirmados = numeros.join(' / ');

@@ -1101,6 +1101,7 @@ const _tiposComunicado = {
   'edicao_video': 'Edição de Vídeos',
   'criacao_arte': 'Criação de Arte',
   'post_redes_sociais': 'Post para Redes Sociais',
+  'foto_perfil': 'Foto de Perfil',
 };
 
 class _DialogComunicadoInterno extends StatefulWidget {

@@ -186,7 +186,7 @@ extension CustoEquipeApi on ApiService {
   /// Lançamentos por fora de um grupo de matrículas num mês.
   Future<List<Map<String, dynamic>>> listarExternosDoGrupo(List<String> matriculas, int ano, int mes,
       {bool incluirOcultas = false}) async {
-    if (!incluirOcultas && (await listarCompetenciasFolhaOcultas()).contains('$ano-$mes')) {
+    if (!incluirOcultas && (await listarCompetenciasFolhaOcultas()).contains('$ano-$mes-2')) {
       return [];
     }
     final res = await _db

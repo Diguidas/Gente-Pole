@@ -209,7 +209,7 @@ class _AvaliarEquipeScreenState extends State<AvaliarEquipeScreen> {
       _meuSetor = col.setor;
       // Todos os setores sob responsabilidade do gestor (próprio + atribuídos
       // + hierarquia), não só o setor em que ele está lotado.
-      final setores = await _api.buscarSetoresEfetivosDoGestor();
+      final setores = await _api.buscarSetoresEfetivosDoGestor(tela: 'performance_gestor');
       _setoresGestor = [...setores]..sort();
       // Um ciclo por entrada, cada um com as avaliações da equipe dele; o
       // gestor com vários setores escolhe qual quer ver.

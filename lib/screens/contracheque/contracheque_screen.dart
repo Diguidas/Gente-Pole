@@ -179,7 +179,7 @@ class _ContrachequeScreenState extends State<ContrachequeScreen> {
               ano: ano,
               periodo: periodo,
               nomePeriodo: nome,
-              previaAte: _previas['$ano-$mes'],
+              previaAte: _previas['$ano-$mes-$periodo'],
             ),
           ),
         ),
@@ -206,7 +206,7 @@ class _ContrachequeScreenState extends State<ContrachequeScreen> {
                   child: Text(nome,
                       style: GoogleFonts.poppins(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.dark)),
                 ),
-                if (_previas.containsKey('$ano-$mes'))
+                if (_previas.containsKey('$ano-$mes-$periodo'))
                   Container(
                     margin: const EdgeInsets.only(left: 8),
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),

@@ -115,7 +115,7 @@ class LojinhaFilaCard extends StatelessWidget {
                             : 'Pedido nº ${s.numerosConfirmados} confirmado no SAP.')) +
                         ' Toque para ver em Meus Pedidos.'
                     : 'Seu pedido foi confirmado no SAP. Toque para ver em Meus Pedidos.') +
-                    (comCortes ? '\nFaltou estoque: ${s.cortesConfirmados}.' : '')
+                    (comCortes ? '\nExceto: ${s.cortesConfirmados}. Os demais itens foram realizados normalmente.' : '')
                 : 'Estamos enviando seu pedido ao SAP. Pode continuar usando o app.';
         void abrirPedidos() {
           s.dispensarConfirmado();

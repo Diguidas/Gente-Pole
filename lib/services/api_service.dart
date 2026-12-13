@@ -605,15 +605,15 @@ class ApiService {
   /// Competências (mês/ano) em que esse colaborador tem ao menos um evento
   /// de folha lançado, mais recente primeiro. Usada pra listar dinamicamente
   /// os meses disponíveis em vez de fixar um mês só.
-  /// Competências (mês/ano) desativadas pelo DP, no formato 'ano-mes'
-  /// (ex: '2026-9'). Sem registro = visível.
+  /// Períodos (mês/ano/período) desativados pelo DP, no formato 'ano-mes-periodo'
+  /// (ex: '2026-12-7' = 13º de dezembro). Sem registro = visível.
   Future<Set<String>> listarCompetenciasFolhaOcultas() async {
     final res = await _client
-        .from('folha_competencia_visibilidade')
-        .select('mes, ano')
+        .from('folha_visibilidade_periodo')
+        .select('mes, ano, periodo')
         .eq('visivel', false);
     return List<Map<String, dynamic>>.from(res)
-        .map((r) => '${r['ano']}-${r['mes']}')
+        .map((r) => '${r['ano']}-${r['mes']}-${r['periodo']}')
         .toSet();
   }
 
@@ -625,11 +625,11 @@ class ApiService {
       final hoje = DateTime.now();
       final hojeStr =
           '${hoje.year.toString().padLeft(4, '0')}-${hoje.month.toString().padLeft(2, '0')}-${hoje.day.toString().padLeft(2, '0')}';
-      final res = await _client.from('folha_previa').select('mes, ano, valida_ate').gte('valida_ate', hojeStr);
+      final res = await _client.from('folha_previa').select('mes, ano, periodo, valida_ate').gte('valida_ate', hojeStr);
       final ocultas = await listarCompetenciasFolhaOcultas();
       final out = <String, DateTime>{};
       for (final r in List<Map<String, dynamic>>.from(res as List)) {
-        final k = '${r['ano']}-${r['mes']}';
+        final k = '${r['ano']}-${r['mes']}-${r['periodo']}';
         final d = DateTime.tryParse('${r['valida_ate']}');
         if (d != null && ocultas.contains(k)) out[k] = d;
       }
@@ -649,7 +649,8 @@ class ApiService {
       final previas = await listarFolhaPreviasVigentes();
       String? melhor;
       for (final k in previas.keys) {
-        if (!tem.contains(k)) continue;
+        final ap = k.split('-');
+        if (!tem.contains('${ap[0]}-${ap[1]}')) continue;
         final p = k.split('-').map(int.parse).toList();
         if (melhor == null) {
           melhor = k;
@@ -664,7 +665,7 @@ class ApiService {
       }
       final desde = DateTime.now().toUtc().subtract(const Duration(days: 7)).toIso8601String();
       final res = await _client
-          .from('folha_competencia_visibilidade')
+          .from('folha_visibilidade_periodo')
           .select('mes, ano')
           .eq('visivel', true)
           .gte('atualizado_em', desde);
@@ -714,18 +715,18 @@ class ApiService {
 
     final linhas = await _client
         .from('folha_eventos')
-        .select('mes, ano')
+        .select('mes, ano, periodo')
         .eq('matricula', matricula);
+    final ocultas = await _ocultasParaColaborador();
     final competencias = <String, Map<String, dynamic>>{};
     for (final l in List<Map<String, dynamic>>.from(linhas)) {
       final mes = l['mes'] as int;
       final ano = l['ano'] as int;
+      // Cada período é liberado sozinho: o mês só some se TODOS os períodos dele estão ocultos.
+      if (ocultas.contains('$ano-$mes-${l['periodo']}')) continue;
       competencias['$ano-$mes'] = {'mes': mes, 'ano': ano};
     }
-    final ocultas = await _ocultasParaColaborador();
-    final lista = competencias.values
-        .where((c) => !ocultas.contains('${c['ano']}-${c['mes']}'))
-        .toList();
+    final lista = competencias.values.toList();
     lista.sort((a, b) {
       final anoCmp = (b['ano'] as int).compareTo(a['ano'] as int);
       return anoCmp != 0 ? anoCmp : (b['mes'] as int).compareTo(a['mes'] as int);
@@ -743,8 +744,7 @@ class ApiService {
   }) async {
     final matricula = colaboradorAtual?.matricula;
     if (matricula == null) return [];
-    // Mês desativado pelo DP: nenhum contracheque dele fica disponível.
-    if ((await _ocultasParaColaborador()).contains('$ano-$mes')) return [];
+    final ocultas = await _ocultasParaColaborador();
 
     final execucoesOk = await _client
         .from('folha_execucoes')
@@ -752,11 +752,12 @@ class ApiService {
         .eq('mes', mes)
         .eq('ano', ano)
         .eq('status', 'ok');
-    final periodosOk = List<Map<String, dynamic>>.from(execucoesOk).map((e) => e['periodo'] as int).toList();
-    if (periodosOk.isEmpty || !periodosOk.contains(2)) {
-      // Sem a Folha Mensal 'ok', o mês inteiro fica indisponível.
-      return [];
-    }
+    // Cada período vale por si: execução 'ok' e não oculto pelo DP (não depende da Folha Mensal).
+    final periodosOk = List<Map<String, dynamic>>.from(execucoesOk)
+        .map((e) => e['periodo'] as int)
+        .where((p) => !ocultas.contains('$ano-$mes-$p'))
+        .toList();
+    if (periodosOk.isEmpty) return [];
 
     final linhas = await _client
         .from('folha_eventos')
@@ -1437,7 +1438,10 @@ class ApiService {
     };
   }
 
-  Future<List<String>> buscarSetoresEfetivosDoGestor() async {
+  /// [tela]: id da tela de Gestão de Equipe que vai usar os setores. Os setores vindos da Liberação de
+  /// gestor só entram se aquela tela foi liberada à pessoa (quem recebeu só Facilites não ganha
+  /// Avaliação de desempenho). Sem [tela], entram todos (comportamento antigo).
+  Future<List<String>> buscarSetoresEfetivosDoGestor({String? tela}) async {
     final colab = colaboradorAtual;
     if (colab == null) return [];
     final matricula = colab.matricula;
@@ -1460,13 +1464,18 @@ class ApiService {
       if (s != null && s.isNotEmpty) setores.add(s);
     }
     // Setores liberados à pessoa em "Liberação de funções de gestor" (painel).
+    var temLiberacao = false;
     for (final l in await liberacoesGestor(colab.id)) {
+      temLiberacao = true;
+      if (tela != null && !((l['telas'] as List?) ?? const []).map((e) => '$e').contains(tela)) continue;
       final s = l['setor'] as String?;
       if (s != null && s.isNotEmpty) setores.add(s);
     }
+    // Quem tem liberação de gestor (mesmo de outra tela) não é lotado-como-líder: não cai no atalho abaixo.
     // O setor de lotação só vale quando não há nenhum setor atribuído; senão
     // quem é lotado num setor mas gere outro veria a equipe errada.
     if (setores.isEmpty &&
+        !temLiberacao &&
         colab.setor != null &&
         colab.setor!.isNotEmpty &&
         colab.setor != '—') {
@@ -10121,7 +10130,7 @@ class ApiService {
     // perguntas"). Um aviso por ciclo, com a contagem.
     try {
       if (await verificarSeEhGestor()) {
-        final setores = await buscarSetoresEfetivosDoGestor();
+        final setores = await buscarSetoresEfetivosDoGestor(tela: 'performance_gestor');
         final porParticipante = await listarCiclosAbertosPorParticipantes();
         final pendentesPorCiclo = <int, Set<Object?>>{};
         final cicloPorId = <int, Map<String, dynamic>>{};
@@ -10376,7 +10385,7 @@ class ApiService {
     try {
       final ehGestor = await verificarSeEhGestor();
       final setoresEquipe =
-          ehGestor ? await buscarSetoresEfetivosDoGestor() : <String>[];
+          ehGestor ? await buscarSetoresEfetivosDoGestor(tela: 'performance_gestor') : <String>[];
       final vistos = <String>{};
       for (final checkpoint in [45, 90]) {
         final listas = await Future.wait([

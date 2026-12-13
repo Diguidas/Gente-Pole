@@ -66,7 +66,7 @@ class _AvaliarPeriodoExperienciaGestorScreenState
         });
         return;
       }
-      final setores = await _api.buscarSetoresEfetivosDoGestor();
+      final setores = await _api.buscarSetoresEfetivosDoGestor(tela: 'performance_gestor');
       var todas = await _api.listarPeriodoExperienciaGestor(setores,
           responsavelId: col.id);
       // O sino avisa pela data de admissão, mas a avaliação só existe depois
