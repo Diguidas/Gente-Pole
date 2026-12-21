@@ -7,6 +7,7 @@ import '../../core/app_theme.dart';
 import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
 import '../../widgets/app_bar_gradiente.dart';
+import 'anexos_nota.dart';
 import 'solicitacao_form_widgets.dart';
 import 'solicitacoes_screen.dart'
     show CampoRotulado, SolicitacaoDialogShell, decoracaoCampo, codigoSolicitacao;
@@ -357,6 +358,7 @@ class _ManutencaoPredialScreenState extends State<ManutencaoPredialScreen> {
   List<Map<String, dynamic>> _notas = [];
   bool _carregando = true;
   bool _ocupado = false;
+  final List<AnexoNotaPendente> _anexosNota = [];
   String? _erroCarga;
   String? _erro;
   int? _escolhida;
@@ -507,11 +509,13 @@ class _ManutencaoPredialScreenState extends State<ManutencaoPredialScreen> {
 
   Future<void> _enviarNota() async {
     final texto = _notaCtrl.text.trim();
-    if (texto.isEmpty) return;
+    if (texto.isEmpty && _anexosNota.isEmpty) return;
     await _executar(() async {
+      final anexos = await enviarAnexosNota(_api, _anexosNota);
       await _api.adicionarNotaSolicitacao(
-          solicitacaoId: widget.solicitacaoId, texto: texto, autorNome: _api.colaboradorAtual?.nome);
+          solicitacaoId: widget.solicitacaoId, texto: texto, autorNome: _api.colaboradorAtual?.nome, anexos: anexos);
       _notaCtrl.clear();
+      _anexosNota.clear();
     }, 'Erro ao enviar');
   }
 
@@ -886,21 +890,34 @@ class _ManutencaoPredialScreenState extends State<ManutencaoPredialScreen> {
                 Text('${n['autor_nome'] ?? 'Sem nome'} · ${_dataHora(n['criado_em'])}',
                     style: GoogleFonts.poppins(fontSize: 11.5, fontWeight: FontWeight.w700, color: AppColors.dark)),
                 const SizedBox(height: 4),
-                SelectableText('${n['texto']}', style: GoogleFonts.poppins(fontSize: 13, height: 1.4, color: AppColors.dark)),
+                if ('${n['texto']}' != '(anexo)')
+                  SelectableText('${n['texto']}', style: GoogleFonts.poppins(fontSize: 13, height: 1.4, color: AppColors.dark)),
+                AnexosDaNotaView(nota: n),
               ]),
             ),
         const SizedBox(height: 4),
         TextField(controller: _notaCtrl, minLines: 2, maxLines: 6, decoration: decoracaoCampo(hint: 'Escreva uma anotação ou resposta...')),
         const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerRight,
-          child: ElevatedButton.icon(
+        AnexosNotaPendentesView(anexos: _anexosNota, aoRemover: (a) => setState(() => _anexosNota.remove(a))),
+        Row(children: [
+          TextButton.icon(
+            onPressed: _ocupado
+                ? null
+                : () async {
+                    final a = await escolherAnexoNota(context);
+                    if (a != null && mounted) setState(() => _anexosNota.add(a));
+                  },
+            icon: const Icon(Icons.attach_file_rounded, size: 18),
+            label: const Text('Anexar'),
+          ),
+          const Spacer(),
+          ElevatedButton.icon(
             onPressed: _ocupado ? null : _enviarNota,
             icon: const Icon(Icons.send_rounded, size: 16),
             label: const Text('Enviar'),
             style: ElevatedButton.styleFrom(backgroundColor: AppColors.laranja, foregroundColor: Colors.white),
           ),
-        ),
+        ]),
       ]),
     );
   }

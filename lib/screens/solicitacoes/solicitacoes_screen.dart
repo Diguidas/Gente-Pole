@@ -8,6 +8,7 @@ import '../../core/mascara_real.dart';
 import '../../models/colaborador_model.dart';
 import '../../services/api_service.dart';
 import '../gestor/solicitacoes_gestor_formularios.dart' show DialogUber;
+import 'anexos_nota.dart';
 import 'escolha_cotacao_dialog.dart';
 import 'etapas_solicitacao.dart';
 
@@ -893,6 +894,12 @@ class _DialogDetalheSolicitacao extends StatefulWidget {
 class _DialogDetalheSolicitacaoState extends State<_DialogDetalheSolicitacao> {
   final _comentarioCtrl = TextEditingController();
   bool _enviando = false;
+  final List<AnexoNotaPendente> _anexos = [];
+
+  Future<void> _anexar() async {
+    final a = await escolherAnexoNota(context);
+    if (a != null && mounted) setState(() => _anexos.add(a));
+  }
 
   @override
   void dispose() {
@@ -902,13 +909,15 @@ class _DialogDetalheSolicitacaoState extends State<_DialogDetalheSolicitacao> {
 
   Future<void> _enviarComentario() async {
     final texto = _comentarioCtrl.text.trim();
-    if (texto.isEmpty) return;
+    if (texto.isEmpty && _anexos.isEmpty) return;
     setState(() => _enviando = true);
     try {
+      final anexos = await enviarAnexosNota(widget.api, _anexos);
       await widget.api.adicionarNotaSolicitacao(
         solicitacaoId: widget.solicitacao['id'] as int,
         texto: texto,
         autorNome: widget.autorNome,
+        anexos: anexos,
       );
       if (!mounted) return;
       _comentarioCtrl.clear();
@@ -1017,7 +1026,10 @@ class _DialogDetalheSolicitacaoState extends State<_DialogDetalheSolicitacao> {
                           .map((n) => Padding(
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 3),
-                                child: RichText(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                RichText(
                                   text: TextSpan(
                                     style: GoogleFonts.poppins(
                                         fontSize: 11.5, color: AppColors.dark),
@@ -1031,16 +1043,29 @@ class _DialogDetalheSolicitacaoState extends State<_DialogDetalheSolicitacao> {
                                             fontWeight: FontWeight.w600,
                                             color: AppColors.cinzaTexto),
                                       ),
-                                      TextSpan(text: n['texto'] as String),
+                                      if (n['texto'] != '(anexo)')
+                                        TextSpan(text: n['texto'] as String),
                                     ],
                                   ),
+                                ),
+                                AnexosDaNotaView(nota: n),
+                                  ],
                                 ),
                               ))
                           .toList(),
                     ),
                   ),
                 const SizedBox(height: 12),
+                AnexosNotaPendentesView(
+                    anexos: _anexos,
+                    aoRemover: (a) => setState(() => _anexos.remove(a))),
                 Row(children: [
+                  IconButton(
+                    onPressed: _enviando ? null : _anexar,
+                    icon: const Icon(Icons.attach_file_rounded,
+                        color: _corSolicitacoes),
+                    tooltip: 'Anexar arquivo',
+                  ),
                   Expanded(
                     child: TextField(
                       controller: _comentarioCtrl,

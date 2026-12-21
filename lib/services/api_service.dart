@@ -8939,15 +8939,18 @@ class ApiService {
     return out;
   }
 
+  /// [anexos]: [{'nome', 'url'}] já enviados com [uploadAnexoSolicitacao]. Com anexo e sem texto, o texto vira '(anexo)'.
   Future<void> adicionarNotaSolicitacao({
     required int solicitacaoId,
     required String texto,
     String? autorNome,
+    List<Map<String, String>> anexos = const [],
   }) async {
     await _client.from('solicitacoes_notas').insert({
       'solicitacao_id': solicitacaoId,
-      'texto': texto,
+      'texto': texto.trim().isEmpty && anexos.isNotEmpty ? '(anexo)' : texto,
       if (autorNome != null) 'autor_nome': autorNome,
+      if (anexos.isNotEmpty) 'anexos': anexos,
     });
   }
 
