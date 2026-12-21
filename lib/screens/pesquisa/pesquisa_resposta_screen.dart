@@ -763,6 +763,7 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
   Widget _cardPergunta(Map<String, dynamic> p, int index) {
     final id = p['id'] as int;
     final texto = p['texto'] as String? ?? '';
+    final legenda = (p['legenda'] as String? ?? '').trim();
     final tipo = p['tipo'] as String? ?? 'texto_livre';
     final obrigatoria = p['obrigatoria'] as bool? ?? true;
     final opcoes = (p['opcoes'] as List?)?.cast<String>() ?? [];
@@ -819,6 +820,15 @@ class _PesquisaRespostaScreenState extends State<PesquisaRespostaScreen>
               ),
             ],
           ),
+          if (legenda.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(left: 38, top: 6),
+              child: Text(
+                legenda,
+                style: AppTextStyles.corpoMenor
+                    .copyWith(color: AppColors.cinzaTexto),
+              ),
+            ),
           const SizedBox(height: 14),
 
           // Resposta conforme o tipo

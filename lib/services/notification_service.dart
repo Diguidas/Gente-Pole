@@ -14,7 +14,6 @@ import '../screens/ti/chamados_ti_screen.dart';
 import '../screens/feedback/elogiar_screen.dart';
 import '../screens/feedback/feedback_gestor_colab_screen.dart';
 import '../screens/lojinha/lojinha_home_screen.dart';
-import '../screens/atestado/atestado_colab_screen.dart';
 import '../screens/pesquisa/pesquisa_list_screen.dart';
 import '../screens/gestor/vagas_gestor_screen.dart';
 import '../screens/solicitacoes/manutencao_predial_screens.dart' show ManutencaoPredialScreen;
@@ -26,6 +25,9 @@ import '../screens/consulta_medica/consulta_medica_screen.dart';
 import '../screens/gestor/candidatura_chat_sheet.dart';
 import '../screens/performance/performance_colab_screen.dart';
 import '../screens/performance/performance_gestor_screen.dart';
+import '../core/telas_config.dart';
+import '../screens/documentos/documentos_institucionais_screen.dart';
+import '../screens/mapa_talentos/mapa_talentos_screen.dart';
 import 'api_service.dart';
 
 // Handler de background — deve ser função top-level (fora de qualquer classe)
@@ -278,12 +280,7 @@ class NotificationService {
           MaterialPageRoute(builder: (_) => const ConsultaMedicaScreen()),
         );
       case 'pesquisas':
-        AppNavigator.goToTab(2);
-        AppNavigator.navigatorKey.currentState?.push(
-          MaterialPageRoute(
-            builder: (_) => PesquisaListScreen(pesquisaIdParaAbrir: _itemId(data)),
-          ),
-        );
+        _abrirTela('pesquisas_colab', () => PesquisaListScreen(pesquisaIdParaAbrir: _itemId(data)));
       case 'gestor_vagas':
         AppNavigator.goToTab(2);
         AppNavigator.navigatorKey.currentState?.push(
@@ -293,10 +290,7 @@ class NotificationService {
         );
       case 'indicacao_pendente':
       case 'indicacao':
-        AppNavigator.goToTab(2);
-        AppNavigator.navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const EuCrioOportunidadesScreen()),
-        );
+        _abrirTela('eu_crio_oportunidades_colab', () => const EuCrioOportunidadesScreen());
       case 'candidato_chat':
         AppNavigator.goToTab(2);
         final ctxChat = AppNavigator.navigatorKey.currentContext;
@@ -305,25 +299,18 @@ class NotificationService {
           abrirCandidaturaChatDaNotificacao(ctxChat, idChat);
         }
       case 'servicos_massoterapia':
-        AppNavigator.goToTab(2);
-        AppNavigator.navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const MassoterapiaScreen()),
-        );
+        _abrirTela('massoterapia_colab', () => const MassoterapiaScreen());
       case 'servicos_nutricionista':
-        AppNavigator.goToTab(2);
-        AppNavigator.navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const NutricionistaScreen()),
-        );
+        _abrirTela('nutricionista_colab', () => const NutricionistaScreen());
       case 'servicos_fisioterapia':
-        AppNavigator.goToTab(2);
-        AppNavigator.navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const FisioterapiaScreen()),
-        );
+        _abrirTela('fisioterapia_colab', () => const FisioterapiaScreen());
+      case 'servicos_documentos': // documento para aceitar / assinar
+        _abrirTela('documentos_institucionais_colab', () => const DocumentosInstitucionaisScreen());
+      case 'mapa_talentos': // DNA da Gente: mapa liberado / resultado
+      case 'mapa_talentos_match':
+        _abrirTela('mapa_talentos_colab', () => const MapaTalentosScreen());
       case 'performance': // autoavaliação / avaliação de colega liberada
-        AppNavigator.goToTab(2);
-        AppNavigator.navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const PerformanceColabScreen()),
-        );
+        _abrirTela('performance_colab', () => const PerformanceColabScreen());
       case 'performance_gestor': // ciclo aberto: gestor escolhe as perguntas
         AppNavigator.goToTab(2);
         AppNavigator.navigatorKey.currentState?.push(
@@ -338,24 +325,42 @@ class NotificationService {
           MaterialPageRoute(builder: (_) => const ElogiarScreen()),
         );
       case 'atestado': // atestado aprovado / rejeitado pelo RM
-        AppNavigator.goToTab(2); // Serviços
-        AppNavigator.navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const AtestadoColabScreen()),
-        );
+        _abrirTela('atestado_colab', () => const AtestadoColabScreen(),
+            chaveGeral: () => ApiService().atestadoAtivo());
       case 'contracheque': // contracheque liberado / prévia disponível
-        AppNavigator.goToTab(2); // Serviços
-        AppNavigator.navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const ContrachequeScreen()),
-        );
+        _abrirTela('contracheque_colab', () => const ContrachequeScreen(),
+            chaveGeral: () => ApiService().folhaContrachequeAtiva());
       case 'lojinha': // lojinha abriu / falta 1 h para fechar
-        AppNavigator.navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const LojinhaHomeScreen()),
-        );
+        _abrirTela('lojinha_colab', () => const LojinhaHomeScreen(), irParaServicos: false);
       case 'servicos': // notificação antiga, de antes da rota específica
         AppNavigator.goToTab(2);
       default: // 'feed' ou qualquer outra coisa
         AppNavigator.goToTab(0);
     }
+  }
+
+  /// Abre [builder] só se a tela não estiver desligada pelo admin / bloqueada para a pessoa
+  /// ([chave] em TelasConfig) e a chave geral (se houver) estiver ligada. Se não, cai no Feed.
+  static Future<void> _abrirTela(
+    String chave,
+    Widget Function() builder, {
+    Future<bool> Function()? chaveGeral,
+    bool irParaServicos = true,
+  }) async {
+    var liberada = true;
+    try {
+      await TelasConfig.instance.garantirCarregado();
+      if (TelasConfig.instance.desligada(chave)) liberada = false;
+      if (liberada && chaveGeral != null && !await chaveGeral()) liberada = false;
+    } catch (_) {
+      // na dúvida, não bloqueia
+    }
+    if (!liberada) {
+      AppNavigator.goToTab(0);
+      return;
+    }
+    if (irParaServicos) AppNavigator.goToTab(2);
+    AppNavigator.navigatorKey.currentState?.push(MaterialPageRoute(builder: (_) => builder()));
   }
 
   static int? _itemId(Map<String, dynamic>? data) =>

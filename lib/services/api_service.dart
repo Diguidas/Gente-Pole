@@ -1186,9 +1186,30 @@ class ApiService {
       return [];
     }
 
+    // Perfil de segmentação (níveis de liderança) só é buscado se houver
+    // algum comunicado 'segmentado' na lista.
+    Set<String>? meusNiveis;
+    if (lista.any((i) => i['tipo_destinatario'] == 'segmentado')) {
+      final h = await _client
+          .from('setor_hierarquia')
+          .select('nivel')
+          .eq('colaborador_id', colab.id);
+      meusNiveis = {for (final r in h as List) '${r['nivel']}'};
+    }
+    final minhaFilial = colab.filialEfetiva;
+
     return lista.where((item) {
       final tipo = item['tipo_destinatario'] as String? ?? 'todos';
       switch (tipo) {
+        case 'segmentado':
+          // Unidade (filial) e/ou nível de liderança; lista vazia = sem filtro.
+          final unidades =
+              _parseList(item['unidades_alvo']).map((e) => '$e').toList();
+          final niveis =
+              _parseList(item['niveis_alvo']).map((e) => '$e').toList();
+          return (unidades.isEmpty ||
+                  (minhaFilial != null && unidades.contains(minhaFilial))) &&
+              (niveis.isEmpty || (meusNiveis ?? {}).any(niveis.contains));
         case 'todos':
           return true;
         case 'setor':
@@ -1206,7 +1227,9 @@ class ApiService {
             ),
           );
         default:
-          return true;
+          // Tipo desconhecido (ex.: criado por versão mais nova do painel)
+          // não vira "todos": fica oculto.
+          return false;
       }
     }).toList();
   }
@@ -1227,6 +1250,7 @@ class ApiService {
         .eq('popup_ativo', true)
         .lte('popup_inicio', hoje)
         .gte('popup_fim', hoje)
+        .or('encerra_em.is.null,encerra_em.gte.$hoje')
         .order('criado_em', ascending: false);
     final lista =
         (data as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
@@ -5278,6 +5302,7 @@ class ApiService {
       pesquisasVisiveis[envioId] = {
         ...Map<String, dynamic>.from(pesquisa),
         '_envio_id': envioId,
+        '_envio_data_fim': envio['data_fim'],
         'colaborador_alvo_id': meusEnvios[envioId] ?? colab.id,
       };
     }
@@ -5677,6 +5702,7 @@ class ApiService {
             'colaborador_id': anonima ? null : meuId,
             'colaborador_alvo_id': (anonima && alvoId == meuId) ? null : alvoId,
             'envio_id': envioId,
+            'respondido_em': DateTime.now().toUtc().toIso8601String(),
             if (setorSalvo != null) 'setor': setorSalvo,
           })
           .select('id')
@@ -5704,7 +5730,7 @@ class ApiService {
         if (e.value is Map) mapa['valor_texto'] = jsonEncode(e.value);
         // Motivo de um "Não" (pedir_motivo_se_nao) — igual ao web.
         final motivo = motivosNao?[e.key];
-        if (e.value == false && motivo != null && motivo.trim().isNotEmpty) {
+        if (motivo != null && motivo.trim().isNotEmpty) {
           mapa['valor_texto'] = motivo.trim();
         }
         // Matriz: motivo de cada linha (só as preenchidas).
@@ -5722,7 +5748,15 @@ class ApiService {
         return mapa;
       }).toList();
 
-      await _client.from('pesquisa_resposta_itens').insert(itens);
+      try {
+        await _client.from('pesquisa_resposta_itens').insert(itens);
+      } catch (_) {
+        // Não deixa cabeçalho órfão (sem itens) aparecendo vazio nos resultados.
+        try {
+          await _client.from('pesquisa_respostas').delete().eq('id', respostaId);
+        } catch (_) {}
+        rethrow;
+      }
 
       // Marca participação separadamente do conteúdo da resposta (que pode
       // ser anônimo) — é isso que faz a pesquisa virar "já respondida" e
@@ -6751,7 +6785,9 @@ class ApiService {
           .select()
           .neq('ativo', false)
           .neq('exibir_no_feed', false) // 'só pop-up' não entra no feed
-          .gte('criado_em', _corteFeedIso())
+          // Com encerra_em: aparece até a data (inclusive). Sem: últimos 30 dias.
+          .or('and(encerra_em.is.null,criado_em.gte.${_corteFeedIso()}),'
+              'encerra_em.gte.${DateTime.now().toIso8601String().substring(0, 10)}')
           .order('criado_em', ascending: false)
           .limit(100);
 
@@ -6814,8 +6850,7 @@ class ApiService {
   Future<bool> criarPost({
     required String conteudo,
     required String destinatario,
-    List<int>? imagemBytes,
-    String? imagemNome,
+    List<(List<int>, String)> imagensNovas = const [],
     String tipo = 'post',
     bool temTextoLivre = false,
   }) async {
@@ -6824,22 +6859,25 @@ class ApiService {
     try {
       String? imagemUrl;
 
-      // Faz upload da imagem se houver
-      if (imagemBytes != null && imagemNome != null) {
-        final ext = imagemNome.split('.').last.toLowerCase();
-        final caminho =
-            'posts/$meuId/${DateTime.now().millisecondsSinceEpoch}.$ext';
-        await _client.storage
-            .from('feed-imagens')
-            .uploadBinary(
-              caminho,
-              Uint8List.fromList(imagemBytes),
-              fileOptions: FileOptions(
-                contentType: 'image/$ext',
-                upsert: false,
-              ),
-            );
-        imagemUrl = _client.storage.from('feed-imagens').getPublicUrl(caminho);
+      // Faz upload de cada imagem (até 4); URLs separadas por '\n' como no web
+      if (imagensNovas.isNotEmpty) {
+        final urls = <String>[];
+        for (var i = 0; i < imagensNovas.length; i++) {
+          final (bytes, nome) = imagensNovas[i];
+          final ext = nome.split('.').last.toLowerCase();
+          final caminho =
+              'posts/$meuId/${DateTime.now().millisecondsSinceEpoch}_$i.$ext';
+          await _client.storage.from('feed-imagens').uploadBinary(
+                caminho,
+                Uint8List.fromList(bytes),
+                fileOptions: FileOptions(
+                  contentType: 'image/$ext',
+                  upsert: false,
+                ),
+              );
+          urls.add(_client.storage.from('feed-imagens').getPublicUrl(caminho));
+        }
+        imagemUrl = urls.join('\n');
       }
 
       // Posts para 'todos' precisam de aprovação do RH; demais vão direto.
@@ -6872,19 +6910,20 @@ class ApiService {
     required String conteudo,
     required String destinatario,
     List<String> imagensAtuais = const [],
-    List<int>? imagemBytes,
-    String? imagemNome,
+    List<(List<int>, String)> imagensNovas = const [],
   }) async {
     final meuId = colaboradorAtual?.id;
     if (meuId == null) return false;
     try {
       final urls = [...imagensAtuais];
-      if (imagemBytes != null && imagemNome != null) {
-        final ext = imagemNome.split('.').last.toLowerCase();
-        final caminho = 'posts/$meuId/${DateTime.now().millisecondsSinceEpoch}.$ext';
+      for (var i = 0; i < imagensNovas.length; i++) {
+        final (bytes, nome) = imagensNovas[i];
+        final ext = nome.split('.').last.toLowerCase();
+        final caminho =
+            'posts/$meuId/${DateTime.now().millisecondsSinceEpoch}_$i.$ext';
         await _client.storage.from('feed-imagens').uploadBinary(
               caminho,
-              Uint8List.fromList(imagemBytes),
+              Uint8List.fromList(bytes),
               fileOptions: FileOptions(contentType: 'image/$ext', upsert: false),
             );
         urls.add(_client.storage.from('feed-imagens').getPublicUrl(caminho));

@@ -185,7 +185,7 @@ class _PesquisaListScreenState extends State<PesquisaListScreen> {
     final titulo = p['titulo'] as String? ?? '';
     final descricao = p['descricao'] as String?;
     final jaRespondeu = p['ja_respondeu'] as bool? ?? false;
-    final dataFim = p['data_fim'] as String?;
+    final dataFim = (p['_envio_data_fim'] ?? p['data_fim']) as String?;
     final anonima = p['anonima'] as bool? ?? false;
     final pedirOptIn = p['pedir_opt_in'] as bool? ?? false;
 
@@ -258,12 +258,7 @@ class _PesquisaListScreenState extends State<PesquisaListScreen> {
                         style: AppTextStyles.labelSecao.copyWith(fontSize: 15),
                       ),
                       if (dataFim != null)
-                        Text(
-                          'Até ${_formatarData(dataFim)}',
-                          style: AppTextStyles.corpoCinza.copyWith(
-                            fontSize: 12,
-                          ),
-                        ),
+                        _prazo(dataFim),
                     ],
                   ),
                 ),
@@ -323,6 +318,27 @@ class _PesquisaListScreenState extends State<PesquisaListScreen> {
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _prazo(String dataFim) {
+    final fim = DateTime.tryParse(dataFim);
+    if (fim == null) return const SizedBox.shrink();
+    final hoje = DateTime.now();
+    final dias = DateTime(fim.year, fim.month, fim.day)
+        .difference(DateTime(hoje.year, hoje.month, hoje.day))
+        .inDays;
+    final data = _formatarData(dataFim);
+    final texto = dias <= 0
+        ? 'Último dia para responder ($data)'
+        : 'Responda até $data (faltam $dias ${dias == 1 ? 'dia' : 'dias'})';
+    return Text(
+      texto,
+      style: AppTextStyles.corpoCinza.copyWith(
+        fontSize: 12,
+        fontWeight: dias <= 3 ? FontWeight.w600 : FontWeight.w400,
+        color: dias <= 3 ? AppColors.erro : AppColors.cinzaTexto,
       ),
     );
   }

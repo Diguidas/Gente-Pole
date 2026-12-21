@@ -28,6 +28,8 @@ import 'ti/chamados_ti_screen.dart';
 import 'locomocao/locomocao_screen.dart';
 import 'visitantes/visitantes_screen.dart';
 import 'cadastro/atualizacao_cadastral_screen.dart';
+import 'mapa_talentos/mapa_talentos_colab.dart';
+import 'mapa_talentos/mapa_talentos_screen.dart';
 import '../widgets/cracha_virtual_dialog.dart';
 
 class ServicosScreen extends StatefulWidget {
@@ -56,6 +58,7 @@ class _ServicosScreenState extends State<ServicosScreen> {
   bool _nutricaoDisponivel = false;
   bool _loadingPerfis = true;
   bool _ehComercial = false;
+  bool _dnaVisivel = false;
 
   void _aoMudarTelasConfig() {
     if (mounted) setState(() {});
@@ -88,6 +91,9 @@ class _ServicosScreenState extends State<ServicosScreen> {
   }
 
   Future<void> _verificarPerfis() async {
+    MapaTalentosAcesso.instance.carregar().then((_) {
+      if (mounted) setState(() => _dnaVisivel = MapaTalentosAcesso.instance.visivel);
+    });
     final filial = _api.colaboradorAtual?.filialEfetiva;
     final resultados = await Future.wait([
       _api.verificarSeEhGestor(),
@@ -569,6 +575,23 @@ class _ServicosScreenState extends State<ServicosScreen> {
                             ),
                           ),
                           _gap(28),
+
+                          // ── DNA da Gente (só para quem recebeu o mapa do RH) ──
+                          if (_dnaVisivel && !TelasConfig.instance.desligada('mapa_talentos_colab')) ...[
+                          _botaoServico(
+                            context,
+                            icone: Icons.diversity_3_outlined,
+                            titulo: 'DNA da Gente',
+                            subtitulo: 'Seu mapa de perfil e dimensões',
+                            cor: const Color(0xFF0F766E),
+                            emBreve: false,
+                            onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(builder: (_) => const MapaTalentosScreen()),
+                            ),
+                          ),
+                          _gap(28),
+                          ],
 
                           // ── Solicitações ──────────────────────────────────
                           if (!TelasConfig.instance.desligada('solicitacoes_colab')) ...[

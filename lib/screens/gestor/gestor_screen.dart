@@ -12,6 +12,9 @@ import '../../services/api_service_custo_equipe.dart';
 import 'custo_equipe_gestor_screen.dart';
 import 'candidaturas_gestor_screen.dart';
 import '../performance/performance_gestor_screen.dart';
+import '../mapa_talentos/mapa_talentos_colab.dart';
+import '../mapa_talentos/mapa_talentos_screen.dart';
+import '../../core/telas_config.dart';
 
 class GestorScreen extends StatefulWidget {
   /// true quando quem abriu é só requisitante de vaga (sem ser gestor/líder
@@ -47,6 +50,8 @@ class _GestorScreenState extends State<GestorScreen> {
     // Interruptor geral E líder liberado (lista, "todos" ou nível mínimo), como no painel.
     final feriasAtiva = await _api.feriasDisponivel();
     final custoAtivo = await _api.custoEquipeDisponivel();
+    await MapaTalentosAcesso.instance.carregar();
+    await TelasConfig.instance.garantirCarregado();
     if (!mounted) return;
     setState(() {
       _bloqueadas = bloqueadas;
@@ -60,6 +65,8 @@ class _GestorScreenState extends State<GestorScreen> {
   /// quem recebeu liberação por pessoa vê as telas liberadas (a Administração de Setor ainda bloqueia).
   bool _mostra(String id) {
     if (_bloqueadas.contains(id)) return false;
+    // Desligada pelo admin (global) ou bloqueada para esta pessoa, como o _telaVisivel do web (tela ou área 'gestor').
+    if (TelasConfig.instance.desligada(id) || TelasConfig.instance.desligada('gestor')) return false;
     if (!widget.apenasVagas) return true;
     return id == 'vagas_gestor' || widget.telasLiberadas.contains(id);
   }
@@ -169,6 +176,24 @@ class _GestorScreenState extends State<GestorScreen> {
                                     context,
                                     MaterialPageRoute(
                                       builder: (_) => const MinhaEquipeScreen(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 16),
+                              ],
+
+                              if (MapaTalentosAcesso.instance.temEquipe &&
+                                  _mostra('mapa_talentos_gestor') &&
+                                  !TelasConfig.instance.desligada('mapa_talentos_gestor')) ...[
+                                _BotaoGestor(
+                                  icone: Icons.diversity_3_outlined,
+                                  titulo: 'DNA da Gente',
+                                  subtitulo: 'Perfil da sua equipe, comparar e coletivo',
+                                  cor: const Color(0xFF0F766E),
+                                  onTap: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const MapaTalentosScreen(soEquipe: true),
                                     ),
                                   ),
                                 ),

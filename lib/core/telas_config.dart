@@ -12,6 +12,15 @@ class TelasConfig extends ChangeNotifier {
   Set<String> _pessoa = {};
   bool carregado = false;
 
+  Future<void>? _carregando;
+
+  /// Garante a carga (uma só vez; reaproveita a que estiver em andamento). Use antes de decidir o que mostrar
+  /// em telas que não passam por Serviços (Bem na Pole, atalhos, Gestão, deep links).
+  Future<void> garantirCarregado() {
+    if (carregado) return Future.value();
+    return _carregando ??= carregar().whenComplete(() => _carregando = null);
+  }
+
   Future<void> carregar() async {
     try {
       final l = await ApiService().telasConfigListar();
@@ -31,6 +40,48 @@ class TelasConfig extends ChangeNotifier {
   /// Desligada para todos ou bloqueada para esta pessoa.
   bool desligada(String chave) => _off.contains(chave) || _pessoa.contains(chave);
 }
+
+/// Id do atalho (atalhos_registry) -> chave da tela no painel.
+const chaveTelaPorAtalho = <String, String>{
+  'lojinha': 'lojinha_colab',
+  'pesquisas': 'pesquisas_colab',
+  'cardapio': 'cardapio_colab',
+  'reserva_salas': 'reserva_salas_colab',
+  'massoterapia': 'massoterapia_colab',
+  'nutricionista': 'nutricionista_colab',
+  'fisioterapia': 'fisioterapia_colab',
+  'plantao_psicologico': 'plantao_psicologico_colab',
+  'conexoes_do_bem': 'conexoes_do_bem_colab',
+  'eu_crio_oportunidades': 'eu_crio_oportunidades_colab',
+  'ouvidoria': 'ouvidoria_colab',
+  'chamado_ti': 'abrir_chamado_ti_colab',
+  'contracheque': 'contracheque_colab',
+  'meus_veiculos': 'meus_veiculos_colab',
+  'visitantes': 'visitantes_colab',
+  'solicitacoes': 'solicitacoes_colab',
+  'atualizacao_cadastral': 'atualizacao_cadastral_colab',
+};
+
+/// Destino do banner / rota de push -> chave da tela no painel.
+const chaveTelaPorDestino = <String, String>{
+  'contracheque': 'contracheque_colab',
+  'lojinha': 'lojinha_colab',
+  'pesquisas': 'pesquisas_colab',
+  'cardapio': 'cardapio_colab',
+  'reserva_salas': 'reserva_salas_colab',
+  'ouvidoria': 'ouvidoria_colab',
+  'atestado': 'atestado_colab',
+  'solicitacoes': 'solicitacoes_colab',
+  'performance': 'performance_colab',
+  'documentos': 'documentos_institucionais_colab',
+  'bazar': 'bazar_sustentavel_colab',
+  'locomocao': 'meus_veiculos_colab',
+  'visitantes': 'visitantes_colab',
+  'massoterapia': 'massoterapia_colab',
+  'nutricionista': 'nutricionista_colab',
+  'fisioterapia': 'fisioterapia_colab',
+  'mapa_talentos': 'mapa_talentos_colab',
+};
 
 /// Título do botão em Serviços -> chave da tela/área no painel.
 const chaveTelaPorTitulo = <String, String>{

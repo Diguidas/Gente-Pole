@@ -6,6 +6,7 @@ import '../core/nivel_tempo_casa.dart';
 import '../core/nome_foto.dart';
 import '../models/colaborador_model.dart';
 import '../services/api_service.dart';
+import '../services/api_service_perfil.dart';
 import '../widgets/avatar_colaborador.dart';
 import '../widgets/cracha_virtual_dialog.dart';
 
@@ -124,9 +125,18 @@ class _PessoasScreenState extends State<PessoasScreen> {
           .map((p) => p.isEmpty ? p : p[0].toUpperCase() + p.substring(1))
           .join(' ');
 
+  String? _jornada;
+
   @override
   void initState() {
     super.initState();
+    final idColab = _api.colaboradorAtual?.id;
+    if (idColab != null) {
+      // Jornada vem do RM e muda sem sair/entrar: relê ao abrir o perfil.
+      _api.buscarHorarioTrabalho(idColab).then((h) {
+        if (mounted) setState(() => _jornada = h);
+      }).catchError((_) {});
+    }
     _carregarSupervisor();
     _carregarHierarquia();
   }
@@ -340,6 +350,9 @@ class _PessoasScreenState extends State<PessoasScreen> {
                               'Setor',
                               c.setor!,
                             ),
+                          if (_jornada != null && _jornada!.trim().isNotEmpty)
+                            _itemInfo(Icons.schedule_outlined, 'Jornada',
+                                _jornada!.trim()),
                           if (c.dataAdmissaoFormatada != null)
                             _itemInfo(
                               Icons.calendar_today_outlined,

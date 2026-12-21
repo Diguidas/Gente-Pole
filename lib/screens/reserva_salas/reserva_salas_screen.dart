@@ -302,9 +302,9 @@ class _DialogReserva extends StatefulWidget {
   State<_DialogReserva> createState() => _DialogReservaState();
 }
 
-// Grade de horários da agenda: 07:00 às 20:00, em blocos de 30min.
-const _agendaInicioMin = 7 * 60;
-const _agendaFimMin = 20 * 60;
+// Grade de horários da agenda: 08:00 às 17:00, em blocos de 30min.
+const _agendaInicioMin = 8 * 60;
+const _agendaFimMin = 17 * 60;
 const _agendaSlotMin = 30;
 const _agendaTotalSlots = (_agendaFimMin - _agendaInicioMin) ~/ _agendaSlotMin;
 
@@ -356,6 +356,15 @@ class _DialogReservaState extends State<_DialogReserva> {
     final fimMin = _horaFim.hour * 60 + _horaFim.minute;
     if (fimMin <= inicioMin) {
       setState(() => _erro = 'O horário final precisa ser depois do inicial.');
+      return;
+    }
+    if (inicioMin < _agendaInicioMin || fimMin > _agendaFimMin) {
+      setState(() => _erro = 'As salas podem ser reservadas das 8h às 17h.');
+      return;
+    }
+    final fimDt = DateTime(_data.year, _data.month, _data.day, fimMin ~/ 60, fimMin % 60);
+    if (!fimDt.isAfter(DateTime.now())) {
+      setState(() => _erro = 'Esse horário já passou. Escolha um horário a partir de agora.');
       return;
     }
     setState(() {
@@ -449,6 +458,17 @@ class _DialogReservaState extends State<_DialogReserva> {
     return int.parse(p[0]) * 60 + int.parse(p[1]);
   }
 
+  /// Hoje, o bloco que já terminou não pode mais ser reservado.
+  bool _slotPassado(int slotIndex) {
+    final agora = DateTime.now();
+    final hoje = DateTime(agora.year, agora.month, agora.day);
+    final dia = DateTime(_data.year, _data.month, _data.day);
+    if (dia.isBefore(hoje)) return true;
+    if (dia.isAfter(hoje)) return false;
+    final fimDoBloco = _agendaInicioMin + (slotIndex + 1) * _agendaSlotMin;
+    return fimDoBloco <= agora.hour * 60 + agora.minute;
+  }
+
   bool _slotOcupado(int slotIndex) {
     final inicio = _agendaInicioMin + slotIndex * _agendaSlotMin;
     final fim = inicio + _agendaSlotMin;
@@ -461,7 +481,7 @@ class _DialogReservaState extends State<_DialogReserva> {
   }
 
   void _tocarSlot(int slotIndex) {
-    if (_slotOcupado(slotIndex)) return;
+    if (_slotOcupado(slotIndex) || _slotPassado(slotIndex)) return;
     if (_slotInicio == null || _slotFim != null) {
       setState(() {
         _slotInicio = slotIndex;
@@ -482,7 +502,7 @@ class _DialogReservaState extends State<_DialogReserva> {
     }
     // Confirma o fim do intervalo só se nenhum slot no meio estiver ocupado.
     for (var i = _slotInicio!; i <= slotIndex; i++) {
-      if (_slotOcupado(i)) {
+      if (_slotOcupado(i) || _slotPassado(i)) {
         setState(() {
           _slotInicio = slotIndex;
           _slotFim = null;
@@ -509,7 +529,7 @@ class _DialogReservaState extends State<_DialogReserva> {
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 620),
+        constraints: BoxConstraints(maxHeight: (MediaQuery.of(context).size.height * 0.88).clamp(380.0, 680.0)),
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: _etapa == 2
@@ -703,7 +723,7 @@ class _DialogReservaState extends State<_DialogReserva> {
         ),
       ]),
       const SizedBox(height: 4),
-      Text('Toque num horário livre pra começar e no fim desejado.',
+      Text('Toque no primeiro e no último bloco que precisa. A reserva termina no fim do último bloco (tocar em 15:30 termina às 16:00).',
           style: GoogleFonts.poppins(fontSize: 12, color: AppColors.cinzaTexto)),
       const SizedBox(height: 12),
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -740,8 +760,7 @@ class _DialogReservaState extends State<_DialogReserva> {
       if (_carregandoAgenda)
         const Padding(padding: EdgeInsets.symmetric(vertical: 40), child: Center(child: CircularProgressIndicator(color: _corSalas)))
       else
-        SizedBox(
-          height: 320,
+        Flexible(
           child: Scrollbar(
             controller: _agendaScrollCtrl,
             child: SingleChildScrollView(
@@ -751,6 +770,14 @@ class _DialogReservaState extends State<_DialogReserva> {
           ),
         ),
       const SizedBox(height: 12),
+      if (_slotInicio != null && _slotFim == null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(
+            'Início às ${_hhmm(_agendaInicioMin + _slotInicio! * _agendaSlotMin)}. Agora toque no último bloco que você precisa.',
+            style: GoogleFonts.poppins(fontSize: 13, color: AppColors.cinzaTexto),
+          ),
+        ),
       Row(children: [
         const Spacer(),
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancelar')),
@@ -812,23 +839,25 @@ class _DialogReservaState extends State<_DialogReserva> {
   Widget _linhaLivre(int i) {
     final selecionado = _slotInicio != null && i >= _slotInicio! && i <= (_slotFim ?? _slotInicio!);
     final min = _agendaInicioMin + i * _agendaSlotMin;
+    final passado = _slotPassado(i);
+    final intervalo = '${_hhmm(min)}–${_hhmm(min + _agendaSlotMin)}';
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Row(children: [
         _rotuloHora(min),
         Expanded(
           child: GestureDetector(
-            onTap: () => _tocarSlot(i),
+            onTap: passado ? null : () => _tocarSlot(i),
             child: Container(
               height: 36,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               alignment: Alignment.centerLeft,
               decoration: BoxDecoration(
-                color: selecionado ? _corSalas : Colors.white,
+                color: selecionado ? _corSalas : (passado ? const Color(0xFFF1F5F9) : Colors.white),
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: selecionado ? _corSalas : const Color(0xFFE2E8F0)),
               ),
-              child: Text(selecionado ? 'Selecionado' : 'Livre',
+              child: Text(selecionado ? 'Selecionado · $intervalo' : (passado ? 'Horário já passou' : 'Livre · $intervalo'),
                   style: GoogleFonts.poppins(
                       fontSize: 12, color: selecionado ? Colors.white : AppColors.cinzaTexto)),
             ),

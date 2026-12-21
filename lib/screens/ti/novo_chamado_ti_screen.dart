@@ -124,7 +124,7 @@ class _NovoChamadoTiScreenState extends State<NovoChamadoTiScreen> {
       return;
     }
     if (_departamento == null) {
-      _snack('Selecione seu departamento.', erro: true);
+      _snack('Selecione seu setor.', erro: true);
       return;
     }
     if (_nivelUrgencia == null) {
@@ -211,6 +211,7 @@ class _NovoChamadoTiScreenState extends State<NovoChamadoTiScreen> {
                   children: [
                     _label('Para quem será'),
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       value: _atribuidoPara,
                       onChanged: widget.erroGentePole
                           ? null
@@ -219,7 +220,7 @@ class _NovoChamadoTiScreenState extends State<NovoChamadoTiScreen> {
                       items: _membros
                           .map((m) => DropdownMenuItem(
                                 value: m['id'].toString(),
-                                child: Text(m['nome'] as String),
+                                child: Text(m['nome'] as String, overflow: TextOverflow.ellipsis),
                               ))
                           .toList(),
                     ),
@@ -250,28 +251,31 @@ class _NovoChamadoTiScreenState extends State<NovoChamadoTiScreen> {
                     const SizedBox(height: 18),
                     _label('Tipo de solicitação'),
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       value: _tipoSolicitacao,
                       onChanged: widget.erroGentePole
                           ? null
                           : (v) => setState(() => _tipoSolicitacao = v),
                       decoration: _decoracao('Selecione...'),
-                      items: _tiposSolicitacao.map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
+                      items: _tiposSolicitacao.map((v) => DropdownMenuItem(value: v, child: Text(v, overflow: TextOverflow.ellipsis))).toList(),
                     ),
                     const SizedBox(height: 18),
-                    _label('Departamento'),
+                    _label('Qual seu setor?'),
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       value: _departamento,
                       onChanged: (v) => setState(() => _departamento = v),
                       decoration: _decoracao('Selecione...'),
-                      items: _departamentos.map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
+                      items: _departamentos.map((v) => DropdownMenuItem(value: v, child: Text(v, overflow: TextOverflow.ellipsis))).toList(),
                     ),
                     const SizedBox(height: 18),
                     _label('Nível de urgência'),
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       value: _nivelUrgencia,
                       onChanged: (v) => setState(() => _nivelUrgencia = v),
                       decoration: _decoracao('Selecione...'),
-                      items: _niveisUrgencia.map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
+                      items: _niveisUrgencia.map((v) => DropdownMenuItem(value: v, child: Text(v, overflow: TextOverflow.ellipsis))).toList(),
                     ),
                     const SizedBox(height: 18),
                     _label('Descrição'),

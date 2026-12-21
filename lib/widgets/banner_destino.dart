@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../core/telas_config.dart';
+import '../services/api_service.dart';
 import '../screens/atestado/atestado_colab_screen.dart';
 import '../screens/bazar/bazar_sustentavel_screen.dart';
 import '../screens/cardapio/cardapio_screen.dart';
@@ -53,6 +55,28 @@ bool bannerTemDestino(Map<String, dynamic> banner) {
 Future<void> abrirDestinoBanner(BuildContext context, Map<String, dynamic> banner) async {
   if (!bannerTemDestino(banner)) return;
   final d = '${banner['destino']}'.trim();
+  if (d != 'link') {
+    // Tela desligada pelo admin / bloqueada para a pessoa, ou chave geral desligada (contracheque, atestado).
+    await TelasConfig.instance.garantirCarregado();
+    var indisponivel = false;
+    final chave = chaveTelaPorDestino[d];
+    if (chave != null && TelasConfig.instance.desligada(chave)) indisponivel = true;
+    try {
+      if (!indisponivel && d == 'contracheque') indisponivel = !await ApiService().folhaContrachequeAtiva();
+      if (!indisponivel && d == 'atestado') indisponivel = !await ApiService().atestadoAtivo();
+    } catch (_) {
+      // na dúvida, não bloqueia
+    }
+    if (indisponivel) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Esta tela não está disponível no momento.')),
+        );
+      }
+      return;
+    }
+  }
+  if (!context.mounted) return;
   Widget? tela;
   switch (d) {
     case 'contracheque':
@@ -90,5 +114,6 @@ Future<void> abrirDestinoBanner(BuildContext context, Map<String, dynamic> banne
   }
   if (tela == null) return;
   final t = tela;
+  if (!context.mounted) return;
   await Navigator.push(context, MaterialPageRoute(builder: (_) => t));
 }

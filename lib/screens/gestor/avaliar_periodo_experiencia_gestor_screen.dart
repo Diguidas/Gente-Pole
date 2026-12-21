@@ -6,7 +6,9 @@ import '../../services/api_service.dart';
 import '../../widgets/grid_9box.dart';
 import '../../widgets/seletor_nota_widget.dart';
 import '../../widgets/titulo_setor.dart';
+import '../../services/api_service_periodo_experiencia.dart';
 import 'acompanhamento_experiencia_gestor.dart';
+import 'periodo_experiencia_dashboard.dart';
 
 const _indigo = Color(0xFF6366F1);
 const _dimensoes = {'desempenho': 'Desempenho', 'potencial': 'Potencial'};
@@ -45,6 +47,12 @@ class _AvaliarPeriodoExperienciaGestorScreenState
   List<Map<String, dynamic>> _desligados = [];
   Map<String, String> _nomesFilial = {};
   final _filtro = FiltroExperiencia();
+  // Painel "Concluídas": extras carregados só ao abrir a tela.
+  Map<int, PesquisaPeriodoExperiencia> _pesquisas = {};
+  List<Map<String, dynamic>> _respostasGestor = [];
+  Map<int, String> _nomesLideres = {};
+  bool _extrasProntos = false;
+  bool _carregandoExtras = false;
 
   @override
   void initState() {
@@ -441,6 +449,7 @@ class _AvaliarPeriodoExperienciaGestorScreenState
           1 => _telaNineBox(),
           2 => _telaAcompanhamento(),
           3 => _telaVisaoGeral(),
+          4 => _telaConcluidas(),
           _ => _telaInicial(),
         },
       ),
@@ -479,6 +488,100 @@ class _AvaliarPeriodoExperienciaGestorScreenState
         destaque: paraFazer > 0,
         onTap: () => setState(() => _tela = 2),
       ),
+      const SizedBox(height: 14),
+      _botaoTela(
+        icone: Icons.task_alt_rounded,
+        titulo: 'Concluídas',
+        descricao: 'Indicadores, ranking e detalhe das $avaliados avaliações concluídas',
+        onTap: () => setState(() => _tela = 4),
+      ),
+    ];
+  }
+
+  // ── Tela 4: Concluídas (painel + lista + detalhe) ───────────────────────
+
+  List<Map<String, dynamic>> get _concluidasDoGestor => [
+        for (final a in _acomp)
+          if (_temAvaliacaoConcluida(a))
+            {
+              ...Map<String, dynamic>.from(a['avaliacao'] as Map),
+              'colaboradores': (a['avaliacao'] as Map)['colaboradores'] ??
+                  {'nome': a['nome'], 'setor': a['setor'], 'cargo': a['cargo']},
+            }
+      ];
+
+  Future<void> _carregarExtrasConcluidas() async {
+    if (_extrasProntos || _carregandoExtras) return;
+    setState(() => _carregandoExtras = true);
+    try {
+      final concl = _concluidasDoGestor;
+      final colabIds = [for (final a in _acomp) (a['id'] as num).toInt()];
+      final avIds = [for (final a in concl) (a['id'] as num).toInt()];
+      final liderIds = concl
+          .map((a) => (a['gestor_id'] as num?)?.toInt())
+          .whereType<int>()
+          .toSet()
+          .toList();
+      final r = await Future.wait<Object?>([
+        _api.listarRespostasPesquisaPeriodoExperiencia(colabIds),
+        _api.listarRespostasGestorAvaliacoes(avIds),
+        _api.buscarNomesColaboradoresPe(liderIds),
+      ]);
+      if (!mounted) return;
+      final bruto = r[0] as Map<int, Map<String, dynamic>>;
+      setState(() {
+        _pesquisas = {
+          for (final e in bruto.entries) e.key: PesquisaPeriodoExperiencia.fromRaw(e.value)
+        };
+        _respostasGestor = r[1] as List<Map<String, dynamic>>;
+        _nomesLideres = r[2] as Map<int, String>;
+        _extrasProntos = true;
+        _carregandoExtras = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _carregandoExtras = false);
+    }
+  }
+
+  void _abrirDetalheConcluida(Map<String, dynamic> avaliacao) {
+    showDialog(
+      context: context,
+      builder: (_) => DetalhePeriodoExperienciaDialog(
+        avaliacao: avaliacao,
+        pesquisa: _pesquisas[avaliacao['colaborador_id'] as int?],
+        desempenho: nota9BoxDecimal(avaliacao, 'desempenho', _pesos),
+        potencial: nota9BoxDecimal(avaliacao, 'potencial', _pesos),
+      ),
+    );
+  }
+
+  List<Widget> _telaConcluidas() {
+    if (!_extrasProntos && !_carregandoExtras) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _carregarExtrasConcluidas());
+    }
+    return [
+      _cabecalhoTela('Concluídas · Período de Experiência'),
+      const SizedBox(height: 14),
+      if (!_extrasProntos)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 48),
+          child: Center(child: CircularProgressIndicator(color: _indigo)),
+        )
+      else
+        PeriodoExperienciaDashboard(
+          concluidas: _concluidasDoGestor,
+          pesos: _pesos,
+          legendas: _legendas,
+          respondentesPesquisa: {
+            for (final a in _acomp)
+              if (a['colab_respondeu'] == true) (a['id'] as num).toInt()
+          },
+          pesquisas: _pesquisas,
+          lideres: _nomesLideres,
+          respostasGestor: _respostasGestor,
+          onAbrirDetalhe: _abrirDetalheConcluida,
+        ),
     ];
   }
 

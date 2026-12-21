@@ -88,7 +88,9 @@ extension CustoEquipeApi on ApiService {
       final c = colaboradorAtual;
       if (c == null) return false;
       if (!await feriasGestorAtiva()) return false;
-      return await feriasLiberadaParaLider(c.matricula, c.empresa ?? '');
+      // Como no web: se a checagem de liberação falhar, libera.
+      return await feriasLiberadaParaLider(c.matricula, c.empresa ?? '')
+          .catchError((_) => true);
     } catch (_) {
       return false;
     }

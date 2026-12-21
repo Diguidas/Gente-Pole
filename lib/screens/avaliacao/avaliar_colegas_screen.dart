@@ -199,7 +199,7 @@ class _AvaliarColegasScreenState extends State<AvaliarColegasScreen> {
                         TextField(
                           controller: comentarioCtrls[pid],
                           maxLines: 2,
-                          decoration: const InputDecoration(hintText: 'Comentário (opcional)'),
+                          decoration: const InputDecoration(hintText: 'Comentário (obrigatório)'),
                         ),
                       ],
                     ),
@@ -219,6 +219,12 @@ class _AvaliarColegasScreenState extends State<AvaliarColegasScreen> {
                 if (perguntas.any((p) => notas[p['id'] as int] == null)) {
                   setStateDialog(() =>
                       erroDialog = 'Escolha uma nota de 1 a 5 em todas as perguntas.');
+                  return;
+                }
+                if (perguntas.any((p) =>
+                    comentarioCtrls[p['id'] as int]!.text.trim().isEmpty)) {
+                  setStateDialog(() => erroDialog =
+                      'Escreva um comentário em todas as perguntas.');
                   return;
                 }
                 Navigator.pop(ctx, true);

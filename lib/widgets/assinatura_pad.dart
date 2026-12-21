@@ -13,11 +13,37 @@ Future<Uint8List?> coletarAssinatura(
   BuildContext context, {
   required String titulo,
   String? subtitulo,
-}) {
-  return Navigator.of(context).push<Uint8List>(
+}) async {
+  final r = await Navigator.of(context).push<AssinaturaColetada>(
     MaterialPageRoute(
       fullscreenDialog: true,
       builder: (_) => _AssinaturaPad(titulo: titulo, subtitulo: subtitulo),
+    ),
+  );
+  return r?.png;
+}
+
+/// Assinatura desenhada + medidas do traço (nº de traços, comprimento, área e
+/// duração), guardadas junto da assinatura como evidência.
+class AssinaturaColetada {
+  final Uint8List png;
+  final Map<String, dynamic> metricas;
+  const AssinaturaColetada(this.png, this.metricas);
+}
+
+/// Igual a [coletarAssinatura], mas RECUSA assinatura que é só um ponto, uma
+/// risca reta ou um rabisco mínimo (a pessoa precisa assinar de novo) e devolve
+/// as medidas do traço. Usado nos documentos institucionais.
+Future<AssinaturaColetada?> coletarAssinaturaDocumento(
+  BuildContext context, {
+  required String titulo,
+  String? subtitulo,
+}) {
+  return Navigator.of(context).push<AssinaturaColetada>(
+    MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => _AssinaturaPad(
+          titulo: titulo, subtitulo: subtitulo, rigorosa: true),
     ),
   );
 }
@@ -25,7 +51,9 @@ Future<Uint8List?> coletarAssinatura(
 class _AssinaturaPad extends StatefulWidget {
   final String titulo;
   final String? subtitulo;
-  const _AssinaturaPad({required this.titulo, this.subtitulo});
+  final bool rigorosa;
+  const _AssinaturaPad(
+      {required this.titulo, this.subtitulo, this.rigorosa = false});
 
   @override
   State<_AssinaturaPad> createState() => _AssinaturaPadState();
@@ -33,6 +61,8 @@ class _AssinaturaPad extends StatefulWidget {
 
 class _AssinaturaPadState extends State<_AssinaturaPad> {
   final List<List<Offset>> _tracos = [];
+  DateTime? _inicio;
+  DateTime? _fim;
 
   bool get _temAssinatura => _tracos.any((t) => t.length > 1);
 
@@ -63,6 +93,15 @@ class _AssinaturaPadState extends State<_AssinaturaPad> {
         const SnackBar(content: Text('Assine no quadro antes de confirmar.')),
       );
       return;
+    }
+    final metricas = _medir();
+    if (widget.rigorosa) {
+      final problema = _problema(metricas);
+      if (problema != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(problema)));
+        return;
+      }
     }
     // Renderiza em PNG 600x250. A área de desenho é "em pé" (formato do
     // celular), então esticar a área inteira para 600x250 achatava e
@@ -108,7 +147,74 @@ class _AssinaturaPadState extends State<_AssinaturaPad> {
         .endRecording()
         .toImage(alvo.width.toInt(), alvo.height.toInt());
     final data = await img.toByteData(format: ui.ImageByteFormat.png);
-    if (mounted) Navigator.pop(context, data!.buffer.asUint8List());
+    if (mounted) {
+      Navigator.pop(
+          context, AssinaturaColetada(data!.buffer.asUint8List(), metricas));
+    }
+  }
+
+  /// Medidas do desenho (em pixels do quadro).
+  Map<String, dynamic> _medir() {
+    double comprimento = 0;
+    double minX = double.infinity, minY = double.infinity;
+    double maxX = -double.infinity, maxY = -double.infinity;
+    var pontos = 0;
+    var tracosValidos = 0;
+    double maiorRazao = 0; // comprimento / distância reta, do traço mais longo
+    double maiorTraco = 0;
+    for (final t in _tracos) {
+      if (t.length < 2) continue;
+      tracosValidos++;
+      double c = 0;
+      for (var i = 1; i < t.length; i++) {
+        c += (t[i] - t[i - 1]).distance;
+      }
+      comprimento += c;
+      if (c > maiorTraco) {
+        maiorTraco = c;
+        final reta = (t.last - t.first).distance;
+        maiorRazao = reta < 1 ? 99 : c / reta;
+      }
+      for (final o in t) {
+        pontos++;
+        if (o.dx < minX) minX = o.dx;
+        if (o.dy < minY) minY = o.dy;
+        if (o.dx > maxX) maxX = o.dx;
+        if (o.dy > maxY) maxY = o.dy;
+      }
+    }
+    final largura = pontos == 0 ? 0.0 : maxX - minX;
+    final altura = pontos == 0 ? 0.0 : maxY - minY;
+    final ms = (_inicio != null && _fim != null)
+        ? _fim!.difference(_inicio!).inMilliseconds
+        : 0;
+    return {
+      'tracos': tracosValidos,
+      'pontos': pontos,
+      'comprimento': comprimento.round(),
+      'largura': largura.round(),
+      'altura': altura.round(),
+      'duracao_ms': ms,
+      'razao_traco_longo': double.parse(maiorRazao.toStringAsFixed(2)),
+    };
+  }
+
+  /// Rejeita o que claramente não é uma assinatura: ponto, risca reta, rabisco mínimo.
+  String? _problema(Map<String, dynamic> m) {
+    const msg = 'Assinatura muito simples. Assine novamente, como você assina seus documentos.';
+    final comprimento = m['comprimento'] as int;
+    final largura = m['largura'] as int;
+    final altura = m['altura'] as int;
+    final maior = largura > altura ? largura : altura;
+    final menor = largura > altura ? altura : largura;
+    if (comprimento < 150 || maior < 70 || (m['pontos'] as int) < 20) return msg;
+    // Uma risca reta: um traço só, quase sem curva e quase sem altura.
+    if ((m['tracos'] as int) == 1 &&
+        ((m['razao_traco_longo'] as num) < 1.25 || menor < 10)) {
+      return 'Isso parece só um risco. Assine novamente, por favor.';
+    }
+    if ((m['duracao_ms'] as int) < 400) return msg;
+    return null;
   }
 
   @override
@@ -164,10 +270,14 @@ class _AssinaturaPadState extends State<_AssinaturaPad> {
                                       color: Color(0xFFCBD5E1))),
                             ),
                           GestureDetector(
-                            onPanStart: (d) => setState(
-                                () => _tracos.add([d.localPosition])),
-                            onPanUpdate: (d) => setState(
-                                () => _tracos.last.add(d.localPosition)),
+                            onPanStart: (d) => setState(() {
+                              _inicio ??= DateTime.now();
+                              _tracos.add([d.localPosition]);
+                            }),
+                            onPanUpdate: (d) => setState(() {
+                              _fim = DateTime.now();
+                              _tracos.last.add(d.localPosition);
+                            }),
                             child: CustomPaint(
                               painter: _TracosPainter(_tracos),
                               size: Size.infinite,
@@ -183,7 +293,11 @@ class _AssinaturaPadState extends State<_AssinaturaPad> {
               Row(
                 children: [
                   OutlinedButton(
-                    onPressed: () => setState(_tracos.clear),
+                    onPressed: () => setState(() {
+                      _tracos.clear();
+                      _inicio = null;
+                      _fim = null;
+                    }),
                     child: const Text('Limpar'),
                   ),
                   const SizedBox(width: 12),

@@ -41,7 +41,11 @@ class DocumentosCadastraisService {
 
   static const parentescos = <(String, String)>[
     ('filho', 'Filho(a)'),
+    ('enteado', 'Enteado(a)'),
+    ('conjuge', 'Cônjuge'),
     ('companheiro', 'Companheiro(a)'),
+    ('pai', 'Pai'),
+    ('mae', 'Mãe'),
     ('outro', 'Outro'),
   ];
 

@@ -145,13 +145,8 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
     final base = (setorVaga == null || setorVaga.isEmpty)
         ? lista.toList()
         : lista.where((c) => c.setor == setorVaga).toList();
-    // Quem o gestor achou na busca geral (fora da lista do setor).
-    final ids = {for (final c in base) c.id};
-    return [...base, ..._extras.where((c) => !ids.contains(c.id))];
+    return base;
   }
-
-  // Colaboradores achados pela busca geral (última instância, quando não estão na lista do setor).
-  final List<ColaboradorModel> _extras = [];
 
   bool _estaSelecionado(ColaboradorModel c) => _quantidade > 1
       ? _substitutos.any((s) => s.id == c.id)
@@ -225,9 +220,6 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
 
   Future<void> _abrirSeletorSubstitutos() async {
     var filtro = '';
-    var buscaGeral = '';
-    var buscando = false;
-    var achados = <ColaboradorModel>[];
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setStateDialog) {
@@ -236,16 +228,6 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
                 filtro.isEmpty ||
                 '${c.nome} ${c.matricula}'.toLowerCase().contains(filtro.toLowerCase()))
             .toList();
-        Future<void> buscarGeral() async {
-          setStateDialog(() => buscando = true);
-          try {
-            achados = await ApiService().buscarColaboradoresParaSubstituicao(buscaGeral);
-          } catch (_) {
-            achados = [];
-          }
-          setStateDialog(() => buscando = false);
-        }
-
         final qtdSel = _quantidade > 1 ? _substitutos.length : (_colaboradorSubstituido == null ? 0 : 1);
         return AlertDialog(
           title: Text(_quantidade > 1 ? 'Colaboradores a substituir' : 'Colaborador a substituir',
@@ -271,75 +253,9 @@ class _SolicitarVagaScreenState extends State<SolicitarVagaScreen> {
                 const SizedBox(height: 8),
                 Expanded(
                   child: ListView.separated(
-                    itemCount: lista.length + 1,
+                    itemCount: lista.length,
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (_, i) {
-                      if (i == lista.length) {
-                        // Última instância: busca em todos os colaboradores (qualquer setor, inclusive desligados).
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Não achou? Busque entre todos os colaboradores',
-                                  style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w600)),
-                              const SizedBox(height: 6),
-                              Row(children: [
-                                Expanded(
-                                  child: TextField(
-                                    decoration: const InputDecoration(
-                                      isDense: true,
-                                      hintText: 'Nome ou matrícula (mín. 2 letras)',
-                                      border: OutlineInputBorder(),
-                                    ),
-                                    onChanged: (v) => buscaGeral = v,
-                                    onSubmitted: (_) => buscarGeral(),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                                ElevatedButton(
-                                  onPressed: buscando ? null : buscarGeral,
-                                  child: buscando
-                                      ? const SizedBox(
-                                          width: 14,
-                                          height: 14,
-                                          child: CircularProgressIndicator(strokeWidth: 2))
-                                      : const Text('Buscar'),
-                                ),
-                              ]),
-                              for (final c in achados)
-                                ListTile(
-                                  dense: true,
-                                  contentPadding: EdgeInsets.zero,
-                                  title: Text(
-                                      '${c.cargo != null && c.cargo!.isNotEmpty ? '${c.nome} – ${c.cargo}' : c.nome}${c.demitido ? ' (desligado)' : ''}',
-                                      style: GoogleFonts.poppins(fontSize: 13)),
-                                  subtitle: Text('${c.setor ?? ''} · mat. ${c.matricula}',
-                                      style: GoogleFonts.poppins(fontSize: 11)),
-                                  trailing: const Icon(Icons.add_circle_outline),
-                                  onTap: (_quantidade > 1 &&
-                                          _substitutos.length >= _quantidade &&
-                                          !_estaSelecionado(c))
-                                      ? null
-                                      : () {
-                                          setStateDialog(() {
-                                            if (!_extras.any((e) => e.id == c.id)) _extras.add(c);
-                                            if (!_estaSelecionado(c)) {
-                                              if (_quantidade > 1) {
-                                                _substitutos.add(c);
-                                              } else {
-                                                _colaboradorSubstituido = c;
-                                              }
-                                            }
-                                            achados = [];
-                                          });
-                                          if (mounted) setState(() {});
-                                        },
-                                ),
-                            ],
-                          ),
-                        );
-                      }
                       final c = lista[i];
                       final selecionado = _estaSelecionado(c);
                       final desabilitado =

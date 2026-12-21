@@ -17,6 +17,7 @@ import 'package:gentepole/screens/visitantes/visitantes_screen.dart';
 import 'package:gentepole/screens/solicitacoes/solicitacoes_screen.dart';
 import 'package:gentepole/screens/cadastro/atualizacao_cadastral_screen.dart';
 import '../services/api_service.dart';
+import 'telas_config.dart';
 
 /// Serviços que podem ser marcados como atalho na barra de navegação.
 /// Mantém só os serviços "gerais" (visíveis pra todo colaborador) — painéis
@@ -172,6 +173,7 @@ AtalhoDef? buscarAtalho(String id) {
 /// não tem nenhuma configuração própria.
 Future<List<AtalhoDef>> atalhosVisiveis() async {
   final api = ApiService();
+  await TelasConfig.instance.garantirCarregado();
   final filial = api.colaboradorAtual?.filialEfetiva;
   final resultados = await Future.wait([
     api.setorTemMassoterapia(api.colaboradorAtual?.setor),
@@ -194,6 +196,10 @@ Future<List<AtalhoDef>> atalhosVisiveis() async {
       .where((a) => a.id != 'massoterapia' || massoterapiaDisponivel)
       .where((a) => a.id != 'nutricionista' || nutricaoDisponivel)
       .where((a) => a.id != 'contracheque' || contrachequeDisponivel)
+      .where((a) {
+        final chave = chaveTelaPorAtalho[a.id];
+        return chave == null || !TelasConfig.instance.desligada(chave);
+      })
       .toList();
 }
 

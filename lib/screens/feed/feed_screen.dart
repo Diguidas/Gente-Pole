@@ -2893,8 +2893,7 @@ class _InlineComposerState extends State<_InlineComposer> {
   final _ctrl = _MencaoController();
   final _focusNode = FocusNode();
 
-  List<int>? _imagemBytes;
-  String? _imagemNome;
+  final List<(List<int>, String)> _imagensNovas = []; // (bytes, nome)
 
   String _destinatario = 'todos';
   String _destinatarioLabel = 'Todos';
@@ -3106,52 +3105,72 @@ class _InlineComposerState extends State<_InlineComposer> {
 
   static const int _limiteImagemBytes = 2 * 1024 * 1024; // 2 MB
 
+  static const int _maxImagens = 4;
+
+  void _avisoImagem(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          msg,
+          style: AppTextStyles.corpoNormal.copyWith(color: Colors.white),
+        ),
+        backgroundColor: Colors.red,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   Future<void> _escolherImagem() async {
+    final restante =
+        _maxImagens - _imagensExistentes.length - _imagensNovas.length;
+    if (restante <= 0) {
+      _avisoImagem('Máximo de $_maxImagens fotos por post.');
+      return;
+    }
     final picker = ImagePicker();
-    final picked = await picker.pickImage(
-      source: ImageSource.gallery,
+    final escolhidas = await picker.pickMultiImage(
       maxWidth: 1200,
       imageQuality: 85,
     );
-    if (picked == null) return;
-    final bytes = await picked.readAsBytes();
-    if (!mounted) return;
-    if (bytes.length > _limiteImagemBytes) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Imagem muito grande (máx. 2 MB). Escolha outra foto.',
-            style: AppTextStyles.corpoNormal.copyWith(color: Colors.white),
-          ),
-          backgroundColor: Colors.red,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
+    if (escolhidas.isEmpty) return;
+    final novas = <(List<int>, String)>[];
+    var grandes = 0;
+    for (final f in escolhidas) {
+      if (novas.length >= restante) break;
+      final bytes = await f.readAsBytes();
+      if (bytes.length > _limiteImagemBytes) {
+        grandes++;
+        continue;
+      }
+      novas.add((bytes, f.name));
     }
+    if (!mounted) return;
+    if (grandes > 0) {
+      _avisoImagem(grandes == 1
+          ? 'Uma foto acima de 2 MB foi ignorada.'
+          : '$grandes fotos acima de 2 MB foram ignoradas.');
+    } else if (escolhidas.length > restante) {
+      _avisoImagem('Máximo de $_maxImagens fotos: as que passaram do limite foram ignoradas.');
+    }
+    if (novas.isEmpty) return;
     setState(() {
-      _imagemBytes = bytes;
-      _imagemNome = picked.name;
+      _imagensNovas.addAll(novas);
       _expandido = true;
     });
   }
 
-  void _removerImagem() => setState(() {
-    _imagemBytes = null;
-    _imagemNome = null;
-  });
+  void _removerImagem(int i) => setState(() => _imagensNovas.removeAt(i));
 
   Future<void> _salvarEdicao() async {
     final conteudo = _ctrl.text.trim();
-    if (conteudo.isEmpty && _imagemBytes == null && _imagensExistentes.isEmpty) return;
+    if (conteudo.isEmpty && _imagensNovas.isEmpty && _imagensExistentes.isEmpty) return;
     setState(() => _enviando = true);
     final ok = await widget.api.editarPost(
       widget.existente!.id,
       conteudo: conteudo,
       destinatario: _destinatario,
       imagensAtuais: _imagensExistentes,
-      imagemBytes: _imagemBytes,
-      imagemNome: _imagemNome,
+      imagensNovas: List.of(_imagensNovas),
     );
     if (!mounted) return;
     setState(() => _enviando = false);
@@ -3175,15 +3194,14 @@ class _InlineComposerState extends State<_InlineComposer> {
   Future<void> _publicar() async {
     if (_editando) return _salvarEdicao();
     final conteudo = _ctrl.text.trim();
-    if (conteudo.isEmpty && _imagemBytes == null) return;
+    if (conteudo.isEmpty && _imagensNovas.isEmpty) return;
 
     setState(() => _enviando = true);
 
     final ok = await widget.api.criarPost(
       conteudo: conteudo,
       destinatario: _destinatario,
-      imagemBytes: _imagemBytes,
-      imagemNome: _imagemNome,
+      imagensNovas: List.of(_imagensNovas),
     );
 
     if (!mounted) return;
@@ -3192,8 +3210,7 @@ class _InlineComposerState extends State<_InlineComposer> {
       _ctrl.clearMentions();
       final pendente = _destinatario == 'todos';
       setState(() {
-        _imagemBytes = null;
-        _imagemNome = null;
+        _imagensNovas.clear();
         _tipoDestino = 'todos';
         _setoresSel = {};
         _pessoasSel = [];
@@ -3236,7 +3253,7 @@ class _InlineComposerState extends State<_InlineComposer> {
   Widget build(BuildContext context) {
     final colab = widget.api.colaboradorAtual;
     final temConteudo = _ctrl.text.trim().isNotEmpty ||
-        _imagemBytes != null ||
+        _imagensNovas.isNotEmpty ||
         _imagensExistentes.isNotEmpty;
 
     return Container(
@@ -3404,7 +3421,7 @@ class _InlineComposerState extends State<_InlineComposer> {
                       ],
 
                       // Preview da imagem
-                      if (_imagemBytes != null) ...[
+                      for (var i = 0; i < _imagensNovas.length; i++) ...[
                         const SizedBox(height: 12),
                         Stack(
                           alignment: Alignment.topRight,
@@ -3412,14 +3429,14 @@ class _InlineComposerState extends State<_InlineComposer> {
                             ClipRRect(
                               borderRadius: BorderRadius.circular(12),
                               child: Image.memory(
-                                Uint8List.fromList(_imagemBytes!),
+                                Uint8List.fromList(_imagensNovas[i].$1),
                                 height: 180,
                                 width: double.infinity,
                                 fit: BoxFit.cover,
                               ),
                             ),
                             GestureDetector(
-                              onTap: _removerImagem,
+                              onTap: () => _removerImagem(i),
                               child: Container(
                                 margin: const EdgeInsets.all(8),
                                 padding: const EdgeInsets.all(4),

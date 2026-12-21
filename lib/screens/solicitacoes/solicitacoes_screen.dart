@@ -404,7 +404,8 @@ class _SolicitacoesScreenState extends State<SolicitacoesScreen> {
       return;
     }
     await EtapasSolicitacao.instance.carregar(() => _api.listarSolicitacaoEtapas());
-    final minhas = await _api.listarSolicitacoes(abertoPorId: col.id);
+    final minhas = await _api.listarSolicitacoes(
+        abertoPorId: col.id, abertoPorPapel: 'colaborador');
     final notas = await _api
         .listarNotasSolicitacoes(minhas.map((s) => s['id'] as int).toList());
     if (!mounted) return;
@@ -1221,11 +1222,11 @@ class _DialogComunicadoInternoState extends State<_DialogComunicadoInterno> {
           child: TextField(controller: _objetivoCtrl, maxLines: 2, decoration: decoracaoCampo()),
         ),
         CampoRotulado(
-          label: 'Seu WhatsApp (a Comunicação fala com você por aqui; fica salvo)',
+          label: 'Seu WhatsApp com DDD * (obrigatório; a Comunicação fala com você por aqui e fica salvo)',
           child: TextField(
             controller: _whatsCtrl,
             keyboardType: TextInputType.phone,
-            decoration: decoracaoCampo(hint: '(47) 99999-9999'),
+            decoration: decoracaoCampo(hint: 'Digite seu número. Ex.: (47) 99999-9999'),
           ),
         ),
         CampoRotulado(

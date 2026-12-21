@@ -5,6 +5,7 @@ import 'login_screen.dart';
 import 'package:gentepole/screens/feed/feed_screen.dart';
 import '../core/app_theme.dart';
 import '../core/app_navigator.dart';
+import '../core/telas_config.dart';
 import 'aniversariante_screen.dart';
 import '../services/comercial_visitas_offline.dart';
 import 'perfil_screen.dart';
@@ -16,6 +17,7 @@ import '../widgets/lojinha_fila_card.dart';
 import '../services/lojinha_fila_service.dart';
 import '../widgets/popup_aniversario.dart';
 import '../widgets/popup_comunicado.dart';
+import '../widgets/popup_documento.dart';
 import 'contratos/contratos_pendentes_screen.dart';
 
 class MainLayout extends StatefulWidget {
@@ -41,6 +43,7 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    TelasConfig.instance.garantirCarregado();
     AppNavigator.tabIndex.addListener(_onExternalTab);
     // Confere o acesso de quem já está logado: a cada poucos minutos e
     // quando o app volta ao primeiro plano.
@@ -62,6 +65,9 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
       // Recém-admitido: contratos pendentes bloqueiam o app até serem assinados.
       await ContratosPendentes.verificar(context);
       if (!mounted) return;
+      // Documentos institucionais que pedem aceite/assinatura (os obrigatórios bloqueiam o app).
+      await PopupDocumento.verificar(context);
+      if (!mounted) return;
       await PopupAniversario.verificar(context);
       if (mounted) await PopupComunicado.verificar(context);
     });
@@ -81,6 +87,7 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
       _verificarAcesso();
       _registrarAcesso();
       ContratosPendentes.verificar(context);
+      PopupDocumento.verificar(context);
       _enviarVisitasComercialPendentes();
     }
   }
@@ -138,6 +145,7 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
   void _onExternalTab() => _onTabTap(AppNavigator.tabIndex.value);
 
   void _onTabTap(int index) {
+    if (index == 1 && TelasConfig.instance.desligada('aniversariantes_colab')) index = 0;
     if (index == 4) {
       abrirMenuAtalhos(context);
       return;
@@ -218,9 +226,15 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
           ),
         ],
       ),
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _selectedIndex,
-        onTap: _onTabTap,
+      bottomNavigationBar: ListenableBuilder(
+        listenable: TelasConfig.instance,
+        builder: (context, _) {
+      // Aba Parabéns some quando 'aniversariantes_colab' está desligada / bloqueada (mesmo do web).
+      final abas = TelasConfig.instance.desligada('aniversariantes_colab') ? const [0, 2, 3, 4] : const [0, 1, 2, 3, 4];
+      final pos = abas.indexOf(_selectedIndex);
+      return BottomNavigationBar(
+        currentIndex: pos < 0 ? 0 : pos,
+        onTap: (i) => _onTabTap(abas[i]),
         selectedItemColor: AppColors.magenta,
         unselectedItemColor: AppColors.cinzaTexto,
         type: BottomNavigationBarType.fixed,
@@ -260,7 +274,9 @@ class _MainLayoutState extends State<MainLayout> with WidgetsBindingObserver {
             activeIcon: _navItem(Icons.star_outline_rounded, 'Atalhos', false),
             label: '',
           ),
-        ],
+        ].asMap().entries.where((e) => abas.contains(e.key)).map((e) => e.value).toList(),
+      );
+        },
       ),
     );
   }
