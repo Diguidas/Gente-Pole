@@ -22,6 +22,68 @@ List<Map<String, dynamic>> _mapas(dynamic v) => v is List
 List<String> _textos(dynamic v) =>
     v is List ? [for (final x in v) '$x'] : <String>[];
 
+/// Ações de "como ajudar" por perfil (texto que o RH cadastra em cada perfil), por nome do perfil.
+Future<Map<String, List<String>>>? _acoesCache;
+Future<Map<String, List<String>>> _acoesPerfis() {
+  return _acoesCache ??= () async {
+    try {
+      final r = await _db.rpc('app_mt_acoes_perfis');
+      return {for (final x in _mapas(r)) '${x['nome']}': _textos(x['acoes'])};
+    } catch (_) {
+      _acoesCache = null; // tenta de novo na próxima vez
+      return <String, List<String>>{};
+    }
+  }();
+}
+
+/// Bloco com ações práticas: para cada perfil em [perfis], até 2 formas de ajudar um colega.
+Widget _blocoAcoes(String titulo, List<String> perfis, Color cor) {
+  if (perfis.isEmpty) return const SizedBox.shrink();
+  return FutureBuilder<Map<String, List<String>>>(
+    future: _acoesPerfis(),
+    builder: (_, s) {
+      final mapa = s.data ?? const <String, List<String>>{};
+      final linhas = <Widget>[];
+      for (final p in perfis) {
+        for (final a in (mapa[p] ?? const <String>[]).take(2)) {
+          linhas.add(Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(
+                  padding: const EdgeInsets.only(top: 6, right: 8),
+                  child: Icon(Icons.circle, size: 5, color: cor)),
+              Expanded(
+                child: Text.rich(TextSpan(children: [
+                  TextSpan(
+                      text: '$p: ',
+                      style: GoogleFonts.poppins(
+                          fontSize: 12, fontWeight: FontWeight.w700, color: cor)),
+                  TextSpan(text: a, style: GoogleFonts.poppins(fontSize: 12)),
+                ])),
+              ),
+            ]),
+          ));
+        }
+      }
+      if (linhas.isEmpty) return const SizedBox.shrink();
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+            color: cor.withOpacity(0.07), borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(titulo,
+              style: GoogleFonts.poppins(
+                  fontSize: 12, fontWeight: FontWeight.w700, color: cor)),
+          const SizedBox(height: 4),
+          ...linhas,
+        ]),
+      );
+    },
+  );
+}
+
 BoxDecoration _caixa({Color cor = Colors.white}) => BoxDecoration(
       color: cor,
       borderRadius: BorderRadius.circular(14),
@@ -643,6 +705,12 @@ class _MapaTalentosMatchTabState extends State<MapaTalentosMatchTab> {
       _chips('Você pode ensinar:', _textos(m['eu_ensino']), AppColors.sucesso),
       _chips('Você pode aprender:', _textos(m['eu_aprendo']),
           const Color(0xFF3949AB)),
+      _blocoAcoes('Como você pode ajudar', _textos(m['eu_ensino']),
+          AppColors.sucesso),
+      _blocoAcoes(
+          'O que ${'${(m['pessoa'] as Map?)?['nome'] ?? 'essa pessoa'}'.split(' ').first} pode fazer por você',
+          _textos(m['eu_aprendo']),
+          const Color(0xFF3949AB)),
     ]);
   }
 
@@ -981,6 +1049,22 @@ class MapaTalentosCompararView extends StatelessWidget {
                 'Atenção: os dois aparecem pouco em ${baixos.join(' e ')}. Vale combinar quem cuida disso.'),
         ]),
       ),
+      if (aEns.isNotEmpty || bEns.isNotEmpty) ...[
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: _caixa(),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Como um pode ajudar o outro',
+                style: GoogleFonts.poppins(
+                    fontSize: 14, fontWeight: FontWeight.w700)),
+            _blocoAcoes('${'${a['nome']}'.split(' ').first} pode ajudar ${'${b['nome']}'.split(' ').first}',
+                aEns, corA),
+            _blocoAcoes('${'${b['nome']}'.split(' ').first} pode ajudar ${'${a['nome']}'.split(' ').first}',
+                bEns, corB),
+          ]),
+        ),
+      ],
       const SizedBox(height: 14),
       Container(
         padding: const EdgeInsets.all(14),
